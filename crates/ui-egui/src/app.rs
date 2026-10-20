@@ -421,6 +421,7 @@ impl PdfCraftApp {
             screen_mode_before_full_screen: Default::default(),
             host_save: None,
             host_dirty: None,
+            profile: crate::profile::UiProfile::default(),
             os_events: None,
             close_guard: None,
             close_guard_dialog: None,
@@ -802,6 +803,18 @@ impl PdfCraftApp {
         // Form date fields name months in the date language (Preferences ▸ Date format), which
         // follows the interface language until one is picked (#5303).
         pdfcraft_engine::dates::use_form_date_language(self.session.date_language().unwrap_or(lang.code()));
+        if self.profile.read_only {
+            // View only: the Read workspace, and no tool that changes the document.
+            if self.mode != Mode::Read {
+                self.switch_mode(ctx, Mode::Read, false);
+            }
+            if !matches!(
+                self.quick_tool,
+                QuickTool::Select | QuickTool::Hand | QuickTool::MarqueeZoom | QuickTool::Snapshot | QuickTool::ColumnSelect
+            ) {
+                self.quick_tool = QuickTool::Select;
+            }
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.poll_pending_opens(ctx);

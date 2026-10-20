@@ -119,17 +119,31 @@ fn current_tool(app: &PdfCraftApp) -> String {
 
 /// The tool each slot shows while its tools aren't current. The comment groups and Fill & Sign show the app's own last
 /// tool of theirs, which every pick sets (a command, a menu, the control channel), with the toolbar shown or not; the
-/// other slots show the rail's own memory.
+/// other slots show the rail's own memory. A last tool the profile refuses gives way to the first one it allows.
 fn last_used(app: &PdfCraftApp) -> LastUsed<String> {
     let mut last = app.hotbar.last_used.clone();
     for (g, tool) in app.comment_prefs.group_tool.iter().enumerate() {
-        last.set(SLOT_COMMENT + g as SlotId, tool.command().to_owned());
+        let shown = Some(tool)
+            .filter(|tool| app.profile.allows_id(tool.command()))
+            .or_else(|| comments::GROUPS.get(g).and_then(|tools| tools.iter().find(|tool| app.profile.allows_id(tool.command()))));
+        if let Some(tool) = shown {
+            last.set(SLOT_COMMENT + g as SlotId, tool.command().to_owned());
+        }
     }
-    last.set(SLOT_FILL, app.fill_tool.command().to_owned());
+    let fill = Some(&app.fill_tool).filter(|tool| app.profile.allows_id(tool.command())).or_else(|| allowed_fill_tools(app).next());
+    if let Some(tool) = fill {
+        last.set(SLOT_FILL, tool.command().to_owned());
+    }
     last
 }
 
-/// The built-in slots, then one slot for each of `user` commands.
+/// The Fill & Sign tools the profile allows.
+fn allowed_fill_tools(app: &PdfCraftApp) -> impl Iterator<Item = &'static FillTool> + '_ {
+    FILL_TOOLS.iter().filter(|tool| app.profile.allows_id(tool.command()))
+}
+
+/// The built-in slots, then one slot for each of `user` commands. A tool the profile refuses is left out, and a slot
+/// left with no tool with it.
 fn slots_with(app: &PdfCraftApp, user: &[String]) -> Vec<ToolSlot<String>> {
     let mut slots = vec![
         ToolSlot::new(SLOT_SELECT, vec![rail_tool(TOOL_SELECT)]),
@@ -138,15 +152,21 @@ fn slots_with(app: &PdfCraftApp, user: &[String]) -> Vec<ToolSlot<String>> {
     ];
     let groups = comments::GROUPS.len();
     for (g, tools) in comments::GROUPS.iter().enumerate() {
-        let tools = tools.iter().map(|tool| rail_tool(tool.command())).collect();
+        let tools: Vec<_> = tools.iter().filter(|tool| app.profile.allows_id(tool.command())).map(|tool| rail_tool(tool.command())).collect();
+        if tools.is_empty() {
+            continue;
+        }
         let id = SLOT_COMMENT + g as SlotId;
         slots.push(if g + 1 == groups { ToolSlot::ending_group(id, tools) } else { ToolSlot::new(id, tools) });
     }
     if app.mode == Mode::Edit || app.quick_tool == QuickTool::EditText {
         slots.push(ToolSlot::new(SLOT_EDIT_TEXT, vec![rail_tool(TOOL_EDIT_TEXT)]));
     }
-    slots.push(ToolSlot::ending_group(SLOT_FILL, FILL_TOOLS.iter().map(|tool| rail_tool(tool.command())).collect()));
-    for (i, id) in user.iter().enumerate() {
+    let fill: Vec<_> = allowed_fill_tools(app).map(|tool| rail_tool(tool.command())).collect();
+    if !fill.is_empty() {
+        slots.push(ToolSlot::ending_group(SLOT_FILL, fill));
+    }
+    for (i, id) in user.iter().enumerate().filter(|(_, id)| app.profile.allows_id(id)) {
         slots.push(ToolSlot::new(SLOT_USER + i as SlotId, vec![rail_tool(id)]));
     }
     slots
@@ -157,10 +177,10 @@ pub(crate) fn slots(app: &PdfCraftApp) -> Vec<ToolSlot<String>> {
     slots_with(app, &app.hotbar.tools)
 }
 
-/// The registry's commands grouped by family (the id up to its first dot) for the drawer.
-fn drawer_groups() -> Vec<DrawerGroup<String>> {
+/// The registry's commands the profile allows, grouped by family (the id up to its first dot) for the drawer.
+fn drawer_groups(app: &PdfCraftApp) -> Vec<DrawerGroup<String>> {
     let mut families: Vec<(&str, Vec<RailTool<String>>)> = Vec::new();
-    for spec in COMMANDS {
+    for spec in COMMANDS.iter().filter(|spec| app.profile.allows_command(spec)) {
         let family = spec.id.split('.').next().unwrap_or(spec.id);
         match families.iter_mut().find(|(name, _)| *name == family) {
             Some((_, tools)) => tools.push(rail_tool(spec.id)),
@@ -277,7 +297,7 @@ fn show_rail_over(app: &mut PdfCraftApp, ui: &mut egui::Ui, toolbar: &Tracked<Ve
     if !app.hotbar.drawer_open {
         return;
     }
-    let groups = drawer_groups();
+    let groups = drawer_groups(app);
     let toolbar: &[ToolSlot<String>] = toolbar;
     let mut drawer = ToolbarDrawer::new(output.response.rect, &groups, toolbar, output.dropped)
         .kind(DrawerKind::Searchable)
@@ -296,12 +316,15 @@ fn show_rail_over(app: &mut PdfCraftApp, ui: &mut egui::Ui, toolbar: &Tracked<Ve
         edited = Some(apply_toolbar_edit(base, edit, &defaults));
     }
     if let Some(edited) = edited {
+        // The user's commands the profile hides were not on the rail to edit: they stay in the list, after the rest.
+        let hidden: Vec<String> = app.hotbar.tools.iter().filter(|id| !app.profile.allows_id(id)).cloned().collect();
         // Built-in slots are not the user's list; only commands the registry has are kept.
         app.hotbar.tools = edited
             .iter()
             .filter(|slot| !defaults.iter().any(|built_in| built_in.id == slot.id))
             .flat_map(|slot| slot.tools.iter())
             .map(|tool| tool.id.clone())
+            .chain(hidden)
             .collect();
         app.hotbar.normalize();
     }

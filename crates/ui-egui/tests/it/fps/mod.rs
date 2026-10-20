@@ -1,0 +1,5 @@
+//! The tests of the free-pdf-sdk patches (`free-pdf-sdk:` commits): the hooks an embedding host
+//! sets, each in its own module. A hook whose state is process-wide (the brand) has its own test
+//! binary instead (`tests/brand.rs`).
+
+mod profile;

@@ -51,6 +51,7 @@ pub use content_ui::TextDraft;
 pub use create_ui::Clip;
 pub use sign_ui::{DigitalIdEntry, SignDraft, SignGraphic, SignStep};
 mod dialogs;
+pub mod profile;
 pub use edit_text_ui::{CropMode, ImageSelection};
 mod editing;
 mod home;
@@ -544,6 +545,8 @@ pub struct PdfCraftApp {
     pub host_save: Option<HostSaveFn>,
     /// Reports unsaved work, or an open OCR review, to the embedding page (web, see [`HostDirtyFn`]).
     pub host_dirty: Option<HostDirtyFn>,
+    /// What an embedding host lets the interface do (view only, comments only, hidden commands).
+    pub profile: profile::UiProfile,
     /// Requests from the operating system, polled at the start of every frame's logic (macOS Apple
     /// events: files opened from the Finder, Open With or the Dock, and quit).
     pub os_events: Option<Box<dyn Fn()>>,

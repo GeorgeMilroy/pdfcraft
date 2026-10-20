@@ -14,6 +14,7 @@ use craft::ui::tabs::{Tab, TabKind, TabStrip};
 
 use pdfcraft_engine::catalog::{Availability, TOOL_GROUPS};
 
+use crate::profile::parts;
 use crate::{Mode, PdfCraftApp};
 
 /// The modes the strip offers. Read is a View command, not a tab.
@@ -45,7 +46,13 @@ impl ItemSource<usize> for ModeTabs {}
 /// Draw the menus, the mode strip and the buttons after it, then the command palette over them.
 pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let hidden = app.hidden_interface();
-    let menus = app.native_menu.is_none() && !hidden.menubar;
+    // The menus, unless the native macOS menu bar has them, the document hides them or the profile does.
+    let menus = app.native_menu.is_none() && !hidden.menubar && !app.profile.hides(parts::MENU);
+    // A view-only profile keeps the Read workspace: no other workspace to switch to.
+    let show_modes = !app.profile.read_only && !app.profile.hides(parts::MODE_TABS);
+    // A profile that refuses printing or saving has no button for it.
+    let (may_print, may_save) = (app.profile.allows_id("print.dialog"), app.profile.allows_id("file.save"));
+    let search = !app.profile.hides(parts::SEARCH);
     Row::new().show(ui, |ui, _| {
         if menus {
             // The mode bar insets its controls by the control pad. Give the menu titles the same inset.
@@ -64,20 +71,24 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                 if hidden.toolbar {
                     return;
                 }
-                if compact_search {
+                if search && compact_search {
                     IconButton::command(IconId::new("search"), "view.palette").label(tl!("Find tools and commands")).show(ui);
-                } else {
+                } else if search {
                     CommandSearch::new("view.palette", tl!("Find tools and commands")).show(ui);
                 }
                 // Production puts the search first and the document buttons at the right edge.
                 if document_buttons {
                     IconButton::command(IconId::new("info"), "file.properties").show(ui);
-                    IconButton::command(IconId::new("save"), "file.save").show(ui);
-                    IconButton::command(IconId::new("printer"), "print.dialog").show(ui);
+                    if may_save {
+                        IconButton::command(IconId::new("save"), "file.save").show(ui);
+                    }
+                    if may_print {
+                        IconButton::command(IconId::new("printer"), "print.dialog").show(ui);
+                    }
                 }
             })
             .show(ui, |ui, _| {
-                if hidden.toolbar {
+                if hidden.toolbar || !show_modes {
                     return;
                 }
                 // The bar lays its parts out along an unbounded row, so the strip takes its natural length (16.3).
@@ -108,14 +119,19 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
 /// that are not commands of their own.
 fn palette_entries(app: &PdfCraftApp, ctx: &egui::Context) -> Vec<HelpEntry> {
     let mut entries = app.menu_bar(ctx).help_entries(crate::menus::shell_target(ctx), &crate::menus::layout_options());
-    for group in TOOL_GROUPS {
+    // The menus' commands are the ones the profile allows (`menu_bar`); a hidden tool group and a hidden item are left
+    // out too.
+    for group in TOOL_GROUPS.iter().filter(|group| !app.profile.hides_group(group.id)) {
         if group.availability == Availability::Ready {
             let select = CommandRef::with_params("tool.group", serde_json::json!({ "group": group.id }));
             entries.push(HelpEntry::new(select, tl!(group.label)).with_path([tl!("Tool")]));
         }
         for section in group.sections {
             for item in section.items {
-                if item.availability == Availability::Ready && pdfcraft_engine::commands::command(item.command).is_none() {
+                if item.availability == Availability::Ready
+                    && pdfcraft_engine::commands::command(item.command).is_none()
+                    && app.profile.allows_id(item.command)
+                {
                     entries.push(HelpEntry::new(item.command, tl!(item.label)).with_path([tl!(group.label)]));
                 }
             }

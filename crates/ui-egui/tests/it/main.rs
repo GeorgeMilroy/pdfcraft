@@ -2,6 +2,8 @@
 //! its frame-time budgets would charge each measurement for the other tests running beside it.
 
 mod support;
+// free-pdf-sdk: the tests of the fork's patches.
+mod fps;
 
 /// Tests that render pixels (`h.render()`) take this first, so only one wgpu device exists at a
 /// time. Lavapipe crashes when another test creates its Vulkan instance meanwhile (segfault in

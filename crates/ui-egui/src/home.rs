@@ -139,8 +139,11 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     #[cfg(not(target_arch = "wasm32"))]
     let pinned_folders = app.pinned_folders(&Env::of(ui));
 
-    let pinned_tools: Vec<&'static ToolGroup> = app.pinned_tools.iter().filter_map(|id| catalog::group(id)).collect();
-    let recommended: Vec<&'static ToolGroup> = RECOMMENDED.iter().filter(|id| !app.is_tool_pinned(id)).filter_map(|id| catalog::group(id)).collect();
+    // A tool group the profile hides is neither pinned nor recommended.
+    let shown = |g: &&'static ToolGroup| !app.profile.hides_group(g.id);
+    let pinned_tools: Vec<&'static ToolGroup> = app.pinned_tools.iter().filter_map(|id| catalog::group(id)).filter(shown).collect();
+    let recommended: Vec<&'static ToolGroup> =
+        RECOMMENDED.iter().filter(|id| !app.is_tool_pinned(id)).filter_map(|id| catalog::group(id)).filter(shown).collect();
     // A white-label brand may leave the community out (crate::brand).
     let community_card = brand::current().community_links && !app.community_card_closed;
     let asked = RefCell::new(Vec::new());

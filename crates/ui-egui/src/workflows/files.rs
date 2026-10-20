@@ -297,8 +297,12 @@ impl PdfCraftApp {
     }
 
     /// Files dropped on the Combine files tab join its list in the order dropped (see
-    /// [`Self::add_dropped_to_combine`]); a folder adds the files in it and its subfolders.
+    /// [`Self::add_dropped_to_combine`]); a folder adds the files in it and its subfolders. A profile
+    /// that hides opening files takes none.
     pub(crate) fn drop_into_combine(&mut self, ctx: &egui::Context, files: Vec<OsFile>) {
+        if self.profile.hides("file.open") {
+            return;
+        }
         let mut incoming = Vec::new();
         for f in files {
             let name = dropped_name(&f);

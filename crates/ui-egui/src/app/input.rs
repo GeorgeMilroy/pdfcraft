@@ -98,7 +98,11 @@ impl PdfCraftApp {
 
     /// Opens one dropped file, from the window or from the OS's file intake: by its path when it has one, else from
     /// its bytes under `name`.
+    /// A profile that hides opening files takes no dropped files.
     fn open_dropped_file(&mut self, ctx: &egui::Context, name: String, path: Option<std::path::PathBuf>, bytes: Option<std::sync::Arc<[u8]>>) {
+        if self.profile.hides("file.open") {
+            return;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(path) = &path {
             self.open_path(&path.to_string_lossy());

@@ -74,7 +74,7 @@ pub fn left_panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         // Organize pages has its own panel whenever the grid shows (with a document open).
         _ if app.active.is_some() && crate::organize_panel::showing(app) => crate::organize_panel::panel(app, ui),
         LeftPanel::AllTools => all_tools(app, ui),
-        LeftPanel::Tool(id) => match catalog::group(id) {
+        LeftPanel::Tool(id) => match catalog::group(id).filter(|g| !app.profile.hides_group(g.id)) {
             Some(g) => tool_detail(app, ui, g),
             None => app.left = LeftPanel::AllTools,
         },
@@ -127,7 +127,8 @@ fn all_tools(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
 }
 
 fn all_tools_body(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
-    let shown = visible_tools(app.all_tools_expanded);
+    // A tool group the profile hides is not listed.
+    let shown: Vec<&'static ToolGroup> = visible_tools(app.all_tools_expanded).iter().filter(|g| !app.profile.hides_group(g.id)).collect();
     let pins: Vec<bool> = shown.iter().map(|g| app.is_tool_pinned(g.id)).collect();
     let out = List::<usize>::new(tl!("All tools").to_owned())
         .natural_height(true)
@@ -135,18 +136,18 @@ fn all_tools_body(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         .activate(ActivateOn::Click)
         .selection(Bind::given(Selection::default()))
         .show_items(ui, &Rows(shown.len()), &mut |at, _| match (shown.get(*at), pins.get(*at)) {
-            (Some(g), Some(pinned)) => tool_row(g, *pinned),
+            (Some(g), Some(pinned)) => tool_row(*g, *pinned),
             _ => ListRow::spacer(),
         });
     for event in out.events {
         match event {
             CollectionEvent::Activate(at) => {
-                if let Some(g) = TOOL_GROUPS.get(at) {
+                if let Some(g) = shown.get(at) {
                     app.select_tool(ui.ctx(), g.id);
                 }
             }
             CollectionEvent::Item(at, RowEvent::Trailing { part, .. }) if part == PIN => {
-                if let Some(g) = TOOL_GROUPS.get(at) {
+                if let Some(g) = shown.get(at) {
                     app.toggle_pin_tool(g.id);
                 }
             }
@@ -227,6 +228,9 @@ fn tool_detail(app: &mut PdfCraftApp, ui: &mut egui::Ui, g: &'static ToolGroup) 
         lines.push(Line::Heading(s.title));
         for item in s.items {
             if g.id == "fill_sign" && (item.command.starts_with("sign.fill.signature") || item.command.starts_with("sign.fill.initials")) {
+                continue;
+            }
+            if !app.profile.allows_id(item.command) {
                 continue;
             }
             lines.push(Line::Item(item));
