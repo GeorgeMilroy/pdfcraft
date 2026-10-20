@@ -5,40 +5,42 @@ use craft::ui::patterns::form_dialogs::{AboutImage, AboutInfo, AboutLink, AboutT
 
 use crate::PdfCraftApp;
 
-/// The ArtCraft mark, unmodified (AGENTS.md §1.2); the framework draws it through its SVG picture.
-const MARK: &[u8] = include_bytes!("../../../../docs/brand/artcraft-mark.svg");
-/// The ArtCraft wordmark for a light theme.
-const LOGO: &[u8] = include_bytes!("../../../../docs/brand/artcraft-logo.svg");
-/// The ArtCraft wordmark for a dark theme, which the light one would not read on.
-const LOGO_WHITE: &[u8] = include_bytes!("../../../../docs/brand/artcraft-logo-white.svg");
-
 /// The address of the About window's Copy button. The framework's link row reports an activated link's
 /// address and the app acts on it; this one is no web address, so it is never opened.
 const COPY_LINK: &str = "pdfcraft:copy-version-info";
 
-/// What the About tab shows: PdfCraft's name, blurb and version, the ArtCraft brand, and the community links
-/// with the Copy version info action after them. `version` is the one the running app gives for itself, so
-/// the tab shows the version that Copy version info copies.
+/// What the About tab shows: the brand's name, version, blurb, mark and wordmark (PdfCraft's and the ArtCraft brand
+/// by default, drawn unmodified, AGENTS.md §1.2), its link, the community links unless the brand leaves them out
+/// (crate::brand), and the Copy version info action after them. `version` is the one the running app gives for
+/// itself, so the tab shows the version that Copy version info copies; a brand's own version comes first.
 fn info(version: Option<&str>) -> AboutInfo {
-    let info = AboutInfo::new(
-        "PdfCraft",
-        tl!("A clean-room, open-source PDF application written in Rust. MIT OR Apache-2.0."),
-        pdfcraft_engine::build_info::version_reported(version),
-    )
-    .mark(AboutImage::svg("ArtCraft", MARK))
-    .part_of(AboutImage::svg("ArtCraft", LOGO).dark(LOGO_WHITE))
-    .built_with("Rendering: hayro (bootstrap) · UI: egui · Icons: Lucide (ISC) · Fonts: Inter, JetBrains Mono, Dancing Script (OFL)");
+    let brand = crate::brand::current();
+    let blurb = match &brand.about_text {
+        Some(text) => text.clone(),
+        None => tl!("A clean-room, open-source PDF application written in Rust. MIT OR Apache-2.0.").to_owned(),
+    };
+    let version = brand.version.clone().unwrap_or_else(|| pdfcraft_engine::build_info::version_reported(version));
+    let mut info = AboutInfo::new(brand.app_name.clone(), blurb, version)
+        .built_with("Rendering: hayro (bootstrap) · UI: egui · Icons: Lucide (ISC) · Fonts: Inter, JetBrains Mono, Dancing Script (OFL)");
+    if let Some(mark) = &brand.mark {
+        info = info.mark(AboutImage::svg(mark.alt.clone(), mark.svg));
+    }
+    // The wordmark for a light theme, and the one a dark theme shows in its place; one alone serves both.
+    let logo = match (&brand.logo_light, &brand.logo_dark) {
+        (Some(light), Some(dark)) => Some(AboutImage::svg(light.alt.clone(), light.svg).dark(dark.svg)),
+        (Some(one), None) | (None, Some(one)) => Some(AboutImage::svg(one.alt.clone(), one.svg)),
+        (None, None) => None,
+    };
+    if let Some(logo) = logo {
+        info = info.part_of(logo);
+    }
+    let own = brand.about_url.iter().map(|url| AboutLink::new(url.clone(), url.clone()));
+    let community = pdfcraft_engine::links::LINKS.iter().enumerate().filter(|_| brand.community_links).map(|(i, l)| {
+        let label = if i == 0 { tl!("Join our Discord") } else { tl!(l.label) };
+        AboutLink::new(label.to_string(), l.url).icon(IconId::new(l.icon))
+    });
     let copy = AboutLink::new(tl!("Copy version info").to_string(), COPY_LINK).icon(IconId::new("copy"));
-    info.links(
-        pdfcraft_engine::links::LINKS
-            .iter()
-            .enumerate()
-            .map(|(i, l)| {
-                let label = if i == 0 { tl!("Join our Discord") } else { tl!(l.label) };
-                AboutLink::new(label.to_string(), l.url).icon(IconId::new(l.icon))
-            })
-            .chain(std::iter::once(copy)),
-    )
+    info.links(own.chain(community).chain(std::iter::once(copy)))
 }
 
 impl PdfCraftApp {

@@ -130,8 +130,9 @@ fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let out = TitleBar::new()
         .surface(SurfaceKind::Background)
         .trailing(|ui, _| {
-            // One click to the community, from anywhere in the app (hidden in embedded mode, #2490).
-            if !embedded {
+            // One click to the community, from anywhere in the app (hidden in embedded mode, #2490). A white-label
+            // brand may leave the community out (crate::brand).
+            if !embedded && crate::brand::current().community_links {
                 Button::command("help.discord")
                     .variant(Variant::GHOST)
                     .label("Discord")
