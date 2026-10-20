@@ -5,27 +5,36 @@ use craft::ui::patterns::form_dialogs::{AboutImage, AboutInfo, AboutLink, AboutT
 
 use crate::PdfCraftApp;
 
-/// The ArtCraft mark, unmodified (AGENTS.md §1.2); the framework draws it through its SVG picture.
-const MARK: &[u8] = include_bytes!("../../../../docs/brand/artcraft-mark.svg");
-/// The ArtCraft wordmark for a light theme.
-const LOGO: &[u8] = include_bytes!("../../../../docs/brand/artcraft-logo.svg");
-/// The ArtCraft wordmark for a dark theme, which the light one would not read on.
-const LOGO_WHITE: &[u8] = include_bytes!("../../../../docs/brand/artcraft-logo-white.svg");
-
-/// What the About tab shows: PdfCraft's name, blurb and version, the ArtCraft brand, and the community links.
+/// What the About tab shows: the brand's name, version, blurb, mark and wordmark (PdfCraft's and the ArtCraft brand
+/// by default, drawn unmodified, AGENTS.md §1.2), its link, and the community links unless the brand leaves them out
+/// (crate::brand).
 fn info() -> AboutInfo {
-    let info = AboutInfo::new(
-        "PdfCraft",
-        tl!("A clean-room, open-source PDF application written in Rust. MIT OR Apache-2.0."),
-        pdfcraft_engine::build_info::version(),
-    )
-    .mark(AboutImage::svg("ArtCraft", MARK))
-    .part_of(AboutImage::svg("ArtCraft", LOGO).dark(LOGO_WHITE))
-    .built_with("Rendering: hayro (bootstrap) · UI: egui · Icons: Lucide (ISC) · Fonts: Inter, JetBrains Mono, Dancing Script (OFL)");
-    info.links(pdfcraft_engine::links::LINKS.iter().enumerate().map(|(i, l)| {
+    let brand = crate::brand::current();
+    let blurb = match &brand.about_text {
+        Some(text) => text.clone(),
+        None => tl!("A clean-room, open-source PDF application written in Rust. MIT OR Apache-2.0.").to_owned(),
+    };
+    let version = brand.version.clone().unwrap_or_else(pdfcraft_engine::build_info::version);
+    let mut info = AboutInfo::new(brand.app_name.clone(), blurb, version)
+        .built_with("Rendering: hayro (bootstrap) · UI: egui · Icons: Lucide (ISC) · Fonts: Inter, JetBrains Mono, Dancing Script (OFL)");
+    if let Some(mark) = &brand.mark {
+        info = info.mark(AboutImage::svg(mark.alt.clone(), mark.svg));
+    }
+    // The wordmark for a light theme, and the one a dark theme shows in its place; one alone serves both.
+    let logo = match (&brand.logo_light, &brand.logo_dark) {
+        (Some(light), Some(dark)) => Some(AboutImage::svg(light.alt.clone(), light.svg).dark(dark.svg)),
+        (Some(one), None) | (None, Some(one)) => Some(AboutImage::svg(one.alt.clone(), one.svg)),
+        (None, None) => None,
+    };
+    if let Some(logo) = logo {
+        info = info.part_of(logo);
+    }
+    let own = brand.about_url.iter().map(|url| AboutLink::new(url.clone(), url.clone()));
+    let community = pdfcraft_engine::links::LINKS.iter().enumerate().filter(|_| brand.community_links).map(|(i, l)| {
         let label = if i == 0 { tl!("Join our Discord") } else { tl!(l.label) };
         AboutLink::new(label.to_string(), l.url).icon(IconId::new(l.icon))
-    }))
+    });
+    info.links(own.chain(community))
 }
 
 impl PdfCraftApp {

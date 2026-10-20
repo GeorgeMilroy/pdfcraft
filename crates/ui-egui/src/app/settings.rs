@@ -327,21 +327,40 @@ pub fn portable_dir() -> Option<PathBuf> {
     }
 }
 
+/// The folder a white-label brand keeps its settings in (crate::brand): its storage key, when that
+/// is not PdfCraft's own and names one plain folder, so it never reads or overwrites PdfCraft's.
+/// `None` keeps PdfCraft's, as the default brand does.
+fn brand_folder() -> Option<String> {
+    let key = crate::brand::current().storage_key.clone();
+    let mut parts = std::path::Path::new(&key).components();
+    let plain = matches!((parts.next(), parts.next()), (Some(std::path::Component::Normal(_)), None));
+    (plain && key != PdfCraftSettings::APP_ID).then_some(key)
+}
+
 /// Opens the settings store at the folder [`resolution`] chose (in memory when it chose none),
 /// importing the last release's `app.ron` on first run (never in isolated Nightly mode); on the web,
-/// over the browser's storage.
+/// over the browser's storage. A white-label brand's settings live in [`brand_folder`]: natively
+/// inside that folder, importing nothing of PdfCraft's.
 pub fn open() -> Store {
     #[cfg(not(target_arch = "wasm32"))]
     let options = {
-        let location = match &resolution().dir {
-            Some(dir) => craft::settings::Location::Dir(dir.clone()),
-            None => craft::settings::Location::Memory,
+        let brand = brand_folder();
+        let location = match (&resolution().dir, &brand) {
+            (Some(dir), Some(folder)) => craft::settings::Location::Dir(dir.join(folder)),
+            (Some(dir), None) => craft::settings::Location::Dir(dir.clone()),
+            (None, _) => craft::settings::Location::Memory,
         };
-        if is_nightly() { craft::settings::OpenOptions::new(location) } else { craft::settings::OpenOptions::new(location).legacy(legacy_files()) }
+        if is_nightly() || brand.is_some() {
+            craft::settings::OpenOptions::new(location)
+        } else {
+            craft::settings::OpenOptions::new(location).legacy(legacy_files())
+        }
     };
     #[cfg(target_arch = "wasm32")]
-    let options = craft::settings::OpenOptions::new(craft::settings::Location::Dir(PathBuf::from(PdfCraftSettings::APP_ID)))
-        .files(std::sync::Arc::new(craft::settings::LocalStorageFiles::new(4 << 20)));
+    let options = craft::settings::OpenOptions::new(craft::settings::Location::Dir(PathBuf::from(
+        brand_folder().unwrap_or_else(|| PdfCraftSettings::APP_ID.to_owned()),
+    )))
+    .files(std::sync::Arc::new(craft::settings::LocalStorageFiles::new(4 << 20)));
     Store::open_with(options).0
 }
 
