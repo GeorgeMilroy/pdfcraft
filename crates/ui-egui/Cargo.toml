@@ -9,6 +9,13 @@ rust-version = "1.95"
 [lints]
 workspace = true
 
+[features]
+default = ["artcraft-marks"]
+# The ArtCraft wordmark and mark (docs/brand/, Storyteller's trademarks) as the default brand's
+# images. A white-label build that sets its own `brand::Brand` turns this off so the marks are
+# not compiled in at all.
+artcraft-marks = []
+
 [dependencies]
 # The framework facade with the crates the UI uses (owed by pdf-hub-w1, which owns this manifest).
 craft = { workspace = true, features = ["ui", "ui-app","draw", "pages", "print", "review", "docpath", "font-catalog", "text", "text-font-picker", "text-find", "font-manager", "theme-store", "imaging", "window", "settings", "platform", "platform-clipboard", "atomic", "automation", "keymap", "menu", "quit", "web-host"] }
