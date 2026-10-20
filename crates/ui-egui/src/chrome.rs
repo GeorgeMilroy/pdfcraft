@@ -45,7 +45,8 @@ pub(crate) fn shell(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         // macOS with a right-to-left system language puts the traffic lights at the right: the title bar mirrors
         // with them, Home beside the lights and the tabs reading from the right (production 4448ee940).
         .title_follows_lights(true)
-        .title_bar(|_| None, |ui, _, app: &mut PdfCraftApp| title_bar(app, ui))
+        // A profile may hide the title bar's tab strip: Home, the document tabs and the buttons after them.
+        .title_bar_if(!app.profile.hides(crate::profile::parts::TABS), |_| None, |ui, _, app: &mut PdfCraftApp| title_bar(app, ui))
         .top(Slot::new("modes").visible(modes_visible), |_| None, |ui, _, app: &mut PdfCraftApp| mode_bar::show(app, ui))
         .top(
             Slot::new("view-rail-top").visible(controls_bar),
