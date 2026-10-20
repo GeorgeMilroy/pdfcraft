@@ -52,6 +52,14 @@ fn a_custom_brand_names_the_app_and_drops_the_marks() {
     no_trademarks(&h, "home");
     no_pdfcraft(&h, "home");
     assert_eq!(h.state().window_title, "Acme PDF");
+    // The community links don't run either (palette, shortcuts, set_option).
+    for l in pdfcraft_engine::links::LINKS {
+        let ctx = h.ctx.clone();
+        assert!(!h.state_mut().execute(&ctx, l.command), "{} ran", l.command);
+    }
+    h.step();
+    let opened = h.output().platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::OpenUrl(_)));
+    assert!(!opened, "a community link opened");
 
     // Help: no community links.
     h.get_by(|n| n.role() == egui::accesskit::Role::MenuItem && n.label().as_deref() == Some("Help")).click();
