@@ -37,6 +37,8 @@ pub(crate) fn shell(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let fallback_rail = window_ui && !app.rail_controls_top && side_panels::rail_anchor(app).is_none();
     // The view controls in a bar above the document (#5240): the bar is its own row, so it never covers the page.
     let controls_bar = window_ui && app.rail_controls_top && app.active_ids().is_some() && !app.full_screen_document();
+    // free-pdf-sdk: the profile's tools rail and its side (crate::panels::tools_rail).
+    let tools_rail = crate::panels::tools_rail::side(app);
     let out = AppShell::new(WindowKey::main())
         .toast_alignment(egui::Align2::CENTER_BOTTOM)
         .screen_mode(Bind::given(app.screen_mode))
@@ -67,6 +69,17 @@ pub(crate) fn shell(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             Slot::new("view-rail").visible(fallback_rail && app.rail_side == craft::behavior::DockSide::End),
             |_| None,
             |ui, _, app: &mut PdfCraftApp| view_rail::show(app, ui, ui.available_height()),
+        )
+        // free-pdf-sdk: inside the view rail, on the Tools panel's side.
+        .start(
+            Slot::new("tools-rail-start").visible(tools_rail == Some(false)),
+            |_| None,
+            |ui, _, app: &mut PdfCraftApp| crate::panels::tools_rail::show(app, ui),
+        )
+        .end(
+            Slot::new("tools-rail").visible(tools_rail == Some(true)),
+            |_| None,
+            |ui, _, app: &mut PdfCraftApp| crate::panels::tools_rail::show(app, ui),
         )
         .body(|ui, _, app: &mut PdfCraftApp| window_body(app, ui))
         .show(ui, app);
