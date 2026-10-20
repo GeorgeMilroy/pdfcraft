@@ -100,20 +100,30 @@ fn tool_row(g: &'static ToolGroup, pinned: bool) -> ListRow<'static> {
     row.tooltip(tip)
 }
 
-fn visible_tools(expanded: bool) -> &'static [ToolGroup] {
-    if expanded { TOOL_GROUPS } else { &TOOL_GROUPS[..COLLAPSED_TOOLS.min(TOOL_GROUPS.len())] }
+/// The groups the All tools list shows: the first few until View more shows them all. A group the profile hides is
+/// not listed, and the first few count only the listed ones, so hiding some never pushes the rest behind View more.
+fn visible_tools(app: &PdfCraftApp) -> Vec<&'static ToolGroup> {
+    let kept = TOOL_GROUPS.iter().filter(|g| !app.profile.hides_group(g.id));
+    if app.all_tools_expanded { kept.collect() } else { kept.take(COLLAPSED_TOOLS).collect() }
+}
+
+/// Whether View more has anything to add: the profile keeps more groups than the collapsed list holds.
+fn more_tools(app: &PdfCraftApp) -> bool {
+    TOOL_GROUPS.iter().filter(|g| !app.profile.hides_group(g.id)).count() > COLLAPSED_TOOLS
 }
 
 /// The natural sidebar width of all localized rows, including icons, badges, pins and the dock body's two insets.
-pub(super) fn all_tools_width(ui: &egui::Ui, expanded: bool) -> f32 {
+pub(super) fn all_tools_width(ui: &egui::Ui, app: &PdfCraftApp) -> f32 {
     let env = craft::ui::runtime::env::Env::of(ui);
-    let cache = egui::Id::unique(("all-tools-width", crate::i18n::current().code(), expanded));
+    let groups = visible_tools(app);
+    let ids: Vec<&str> = groups.iter().map(|group| group.id).collect();
+    let cache = egui::Id::unique(("all-tools-width", crate::i18n::current().code(), ids));
     if let Some((tokens, width)) = ui.data(|data| data.get_temp::<(std::sync::Arc<_>, f32)>(cache))
         && std::sync::Arc::ptr_eq(&tokens, &env.tokens)
     {
         return width;
     }
-    let rows = visible_tools(expanded).iter().map(|group| tool_row(group, true).measure_in(ui, craft::behavior::Proposal::Ideal).x);
+    let rows = groups.into_iter().map(|group| tool_row(group, true).measure_in(ui, craft::behavior::Proposal::Ideal).x);
     let width = (rows.fold(0.0, f32::max) + 2.0 * env.tokens.space.pad.regular).ceil();
     ui.data_mut(|data| data.insert_temp(cache, (std::sync::Arc::clone(&env.tokens), width)));
     width
@@ -127,8 +137,7 @@ fn all_tools(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
 }
 
 fn all_tools_body(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
-    // A tool group the profile hides is not listed.
-    let shown: Vec<&'static ToolGroup> = visible_tools(app.all_tools_expanded).iter().filter(|g| !app.profile.hides_group(g.id)).collect();
+    let shown = visible_tools(app);
     let pins: Vec<bool> = shown.iter().map(|g| app.is_tool_pinned(g.id)).collect();
     let out = List::<usize>::new(tl!("All tools").to_owned())
         .natural_height(true)
@@ -154,9 +163,12 @@ fn all_tools_body(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             _ => {}
         }
     }
-    let more = if app.all_tools_expanded { "View less" } else { "View more" };
-    if clicked(craft::ui::buttons::Link::new(tl!(more).to_owned()).show(ui).response()) {
-        app.all_tools_expanded = !app.all_tools_expanded;
+    // With no more groups than the collapsed list holds, View more has nothing to show.
+    if more_tools(app) {
+        let more = if app.all_tools_expanded { "View less" } else { "View more" };
+        if clicked(craft::ui::buttons::Link::new(tl!(more).to_owned()).show(ui).response()) {
+            app.all_tools_expanded = !app.all_tools_expanded;
+        }
     }
 }
 

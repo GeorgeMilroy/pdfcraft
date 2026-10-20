@@ -229,7 +229,7 @@ fn move_toolbar(app: &mut PdfCraftApp, rect: egui::Rect) {
 /// Home fits the localized tool list. An open document also needs room for the editing controls
 /// that share this dock, so switching tools keeps both the controls and the page in place.
 fn fit_tools_to_window(app: &mut PdfCraftApp, ui: &Ui) {
-    let list_width = super::tools::all_tools_width(ui, app.all_tools_expanded);
+    let list_width = super::tools::all_tools_width(ui, app);
     let width = if app.active.is_some() { list_width.max(TOOLS_WIDTH) } else { list_width };
     let previous = app.default_tools_width;
     if (width - previous).abs() < 1.0 {
