@@ -256,7 +256,7 @@ fn fit_tools_to_window(app: &mut PdfCraftApp, ui: &Ui) {
 }
 
 /// The window edge whose dock holds `panel`, `None` when it is closed or floating.
-fn edge_of(workspace: &Workspace<PanelId>, panel: PanelId) -> Option<DockEdge> {
+pub(crate) fn edge_of(workspace: &Workspace<PanelId>, panel: PanelId) -> Option<DockEdge> {
     let mut pending: Vec<(&Node<PanelId>, usize)> = workspace.layout().root.iter().map(|node| (node, 0)).collect();
     while let Some((node, depth)) = pending.pop() {
         if depth > MAX_DEPTH {

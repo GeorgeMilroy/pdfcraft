@@ -32,6 +32,8 @@ pub(crate) fn shell(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let modes_visible = !hidden.mode_bar(app.native_menu.is_some());
     let window_ui = !hidden.window_ui;
     let fallback_rail = window_ui && side_panels::rail_anchor(app).is_none();
+    // free-pdf-sdk: the profile's tools rail and its side (crate::panels::tools_rail).
+    let tools_rail = crate::panels::tools_rail::side(app);
     let out = AppShell::new(WindowKey::main())
         .toast_alignment(egui::Align2::CENTER_BOTTOM)
         .screen_mode(Bind::given(app.screen_mode))
@@ -50,6 +52,11 @@ pub(crate) fn shell(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         .end(Slot::new("view-rail").visible(fallback_rail && app.rail_side == craft::behavior::DockSide::End), |ui, _, app: &mut PdfCraftApp| {
             view_rail::show(app, ui)
         })
+        // free-pdf-sdk: inside the view rail, on the Tools panel's side.
+        .start(Slot::new("tools-rail-start").visible(tools_rail == Some(false)), |ui, _, app: &mut PdfCraftApp| {
+            crate::panels::tools_rail::show(app, ui)
+        })
+        .end(Slot::new("tools-rail").visible(tools_rail == Some(true)), |ui, _, app: &mut PdfCraftApp| crate::panels::tools_rail::show(app, ui))
         .body(|ui, _, app: &mut PdfCraftApp| window_body(app, ui))
         .show(ui, app);
     // PLAN: assumed `set_screen_mode(&mut self, ScreenMode)` (pdf-shell-w8)

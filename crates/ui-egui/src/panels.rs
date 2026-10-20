@@ -19,6 +19,8 @@ mod right;
 pub(super) mod search_ui;
 pub mod side_panels;
 mod tools;
+// free-pdf-sdk: the profile's rail that brings a closed Tools panel back.
+pub(crate) mod tools_rail;
 
 pub use bookmarks::BmAction;
 pub use tools::left_panel;
