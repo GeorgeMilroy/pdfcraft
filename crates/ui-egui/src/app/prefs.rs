@@ -89,7 +89,10 @@ impl PdfCraftApp {
 
     /// Applies what the Appearance page changed to the app's own settings.
     pub(crate) fn apply_selection(&mut self, change: craft::theme_store::SelectionChange) {
-        if let Some(mode) = change.mode {
+        // free-pdf-sdk: a theme mode whose command (`view.theme.*`) the profile refuses isn't applied.
+        if let Some(mode) = change.mode
+            && self.allows_theme_mode(mode)
+        {
             self.set_theme_preference(mode);
         }
         if let Some(motion) = change.motion {
@@ -643,5 +646,16 @@ impl PdfCraftApp {
             let certs = pems.iter().filter_map(|p| pdfcraft_engine::sign::x509::load_certificates(p.as_bytes()).ok()).flatten().collect();
             self.apply_trusted_certificates(certs);
         }
+    }
+}
+
+impl PdfCraftApp {
+    /// free-pdf-sdk: whether the profile lets the theme mode be `mode`: its command (View ▸ Theme) is allowed.
+    pub(crate) fn allows_theme_mode(&self, mode: ModeChoice) -> bool {
+        self.profile.allows_id(match mode {
+            ModeChoice::System => "view.theme.system",
+            ModeChoice::Light => "view.theme.light",
+            ModeChoice::Dark => "view.theme.dark",
+        })
     }
 }

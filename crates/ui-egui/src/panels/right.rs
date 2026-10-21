@@ -50,6 +50,10 @@ pub fn panel_body(app: &mut PdfCraftApp, ui: &mut egui::Ui, cx: &mut BodyCx<'_>,
         let tags_state = &mut app.tags_state;
         let compare = &app.compare;
         let comment_allowed = doc.allows_annotation();
+        // free-pdf-sdk: what the profile lets the panels offer.
+        let sig_offers = crate::sign_ui::PanelOffers::of(&app.profile);
+        let a11y_offers = crate::a11y_ui::PanelOffers::of(&app.profile);
+        let fix = a11y_offers.fix;
         match panel {
             RightPanel::Comments => {
                 if let Some(e) = crate::comments_panel::show(ui, doc, view, prefs, comment_allowed, &mut result.nav) {
@@ -57,15 +61,15 @@ pub fn panel_body(app: &mut PdfCraftApp, ui: &mut egui::Ui, cx: &mut BodyCx<'_>,
                 }
             }
             RightPanel::Signatures => {
-                sig_action = crate::sign_ui::panel(ui, &doc.signatures, sig_open);
+                sig_action = crate::sign_ui::panel(ui, &doc.signatures, sig_open, sig_offers);
             }
             RightPanel::Accessibility => {
-                a11y_action = crate::a11y_ui::panel(ui, a11y, id);
+                a11y_action = crate::a11y_ui::panel(ui, a11y, id, a11y_offers);
             }
             RightPanel::Tags => {
                 let tags = tags_state.tags(doc);
                 let content = tags_state.content(doc);
-                let (page, edit) = crate::tags_ui::panel(ui, id, &tags, &content, tags_state, doc.allows_modification());
+                let (page, edit) = crate::tags_ui::panel(ui, id, &tags, &content, tags_state, doc.allows_modification(), fix);
                 if let Some(page) = page {
                     result.nav = Some(Nav::Page(page));
                 }

@@ -717,6 +717,10 @@ impl PdfCraftApp {
         discard: &[Hidden],
         destination: Option<String>,
     ) {
+        // The optimized copy is a file written beside the document.
+        if !self.profile.allows_feature(crate::features::Feature::Download) {
+            return;
+        }
         // What's typed in a form field is part of the document (#166).
         if !self.commit_form_typing(ctx) {
             return;

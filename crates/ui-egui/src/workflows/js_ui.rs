@@ -317,8 +317,12 @@ impl PdfCraftApp {
     pub fn run_button_script(&mut self, ctx: &egui::Context, id: DocId, field: &str, script: &str) {
         self.run_button_script_target(ctx, id, field, None, script);
     }
-    /// Run the action of the exact clicked button, preserving legacy name-only entry points.
+    /// Run the action of the exact clicked button, preserving legacy name-only entry points, when
+    /// the profile allows scripts.
     pub fn run_button_script_target(&mut self, ctx: &egui::Context, id: DocId, field: &str, identity: Option<u64>, script: &str) {
+        if !self.profile.allows_feature(crate::features::Feature::JavaScript) {
+            return;
+        }
         // A script reads the fields: include what's still being typed in one (#166).
         if !self.commit_form_typing(ctx) {
             return;
@@ -430,6 +434,9 @@ impl PdfCraftApp {
 
     /// The console's Run: evaluate the input in the active document.
     pub fn run_console(&mut self, ctx: &egui::Context) {
+        if !self.profile.allows_feature(crate::features::Feature::JavaScript) {
+            return;
+        }
         let Some((i, id)) = self.active_ids() else { return };
         let script = self.js_console.input.clone();
         if script.trim().is_empty() {

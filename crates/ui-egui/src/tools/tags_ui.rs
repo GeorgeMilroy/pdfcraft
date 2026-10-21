@@ -193,7 +193,8 @@ fn content_label(item: &TagContentItem) -> String {
     }
 }
 
-/// The chosen page and an edit to apply after the panel releases its document borrow.
+/// The chosen page and an edit to apply after the panel releases its document borrow. free-pdf-sdk: without `fix`
+/// (accessibility editing) the properties only show, and the buttons that change tags are left out.
 pub(crate) fn panel(
     ui: &mut Ui,
     doc: DocId,
@@ -201,7 +202,9 @@ pub(crate) fn panel(
     content: &[TagContentItem],
     state: &mut State,
     can_edit: bool,
+    fix: bool,
 ) -> (Option<usize>, Option<Edit>) {
+    let can_edit = can_edit && fix;
     if state.doc != Some(doc) {
         state.doc = Some(doc);
         state.selected = None;
@@ -292,14 +295,17 @@ pub(crate) fn panel(
     let position = siblings.iter().position(|sibling| sibling.object == tag.object);
     let before = position.and_then(|position| position.checked_sub(1)).and_then(|position| siblings.get(position).copied());
     let after = position.and_then(|position| siblings.get(position + 1)).copied();
-    let save =
-        Button::new(tl!("Save tag properties")).enabled(can_edit && !state.draft.kind.is_empty() && edit.is_some()).show(ui).response().clicked();
-    if Button::new(tl!("Revert changes")).enabled(dirty).show(ui).response().clicked() {
-        state.draft = Draft::from_tag(tag);
+    let (mut save, mut earlier, mut later, mut artifact) = (false, false, false, false);
+    if fix {
+        save =
+            Button::new(tl!("Save tag properties")).enabled(can_edit && !state.draft.kind.is_empty() && edit.is_some()).show(ui).response().clicked();
+        if Button::new(tl!("Revert changes")).enabled(dirty).show(ui).response().clicked() {
+            state.draft = Draft::from_tag(tag);
+        }
+        earlier = Button::new(tl!("Move tag earlier")).enabled(can_edit && !dirty && before.is_some()).show(ui).response().clicked();
+        later = Button::new(tl!("Move tag later")).enabled(can_edit && !dirty && after.is_some()).show(ui).response().clicked();
+        artifact = Button::new(tl!("Mark as artifact")).enabled(can_edit && !dirty).show(ui).response().clicked();
     }
-    let earlier = Button::new(tl!("Move tag earlier")).enabled(can_edit && !dirty && before.is_some()).show(ui).response().clicked();
-    let later = Button::new(tl!("Move tag later")).enabled(can_edit && !dirty && after.is_some()).show(ui).response().clicked();
-    let artifact = Button::new(tl!("Mark as artifact")).enabled(can_edit && !dirty).show(ui).response().clicked();
     let mut chosen = Selection::new(Vec::new(), None, None);
     let marked = List::<usize>::new(tl!("Marked content"))
         .natural_height(true)

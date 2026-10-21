@@ -534,6 +534,9 @@ impl PdfCraftApp {
     /// PDF without a preset path answers [`PrintStart::Picking`] once the save picker is showing;
     /// the file is written when the user has chosen where, and that write answers the held OK.
     pub fn print_now(&mut self, ctx: &egui::Context) -> Result<PrintStart, String> {
+        if !self.profile.allows_feature(crate::features::Feature::Print) {
+            return Err(tl!("Not allowed").to_string());
+        }
         if let Some(error) = &self.print_draft.driver_settings_error {
             return Err(error.clone());
         }
@@ -580,6 +583,8 @@ impl PdfCraftApp {
                 }
                 self.send_to_printer(printer, bytes, job)
             }
+            // Save as PDF writes a copy.
+            None if !self.profile.allows_feature(crate::features::Feature::Download) => Err(tl!("Not allowed").to_string()),
             None => self.save_print_pdf(&name, bytes),
         }?;
         // What this printer printed with is what it starts with next time (#2001).

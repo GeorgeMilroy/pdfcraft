@@ -297,7 +297,8 @@ impl PdfCraftApp {
             return;
         }
         if ok {
-            let answer = if self.finish_properties(ctx) {
+            // free-pdf-sdk: without content editing the fields only show (`properties_tabs`), so OK has nothing to write.
+            let answer = if !self.profile.allows_feature(crate::features::Feature::EditContent) || self.finish_properties(ctx) {
                 Ok(())
             } else {
                 Err(Label::from(tl!("The document refused these properties. Correct them and try again.").to_string()))
@@ -342,13 +343,15 @@ impl PdfCraftApp {
 
     /// The seven tabs, in strip order, from `doc`.
     fn properties_tabs(&self, doc: &Document, space: Param) -> Vec<PropertiesTab> {
-        let editable = doc.allows_modification();
+        // free-pdf-sdk: without content editing the fields only show; the security buttons are the profile's commands.
+        let editable = doc.allows_modification() && self.profile.allows_feature(crate::features::Feature::EditContent);
+        let allows = |id: &str| self.profile.allows_id(id);
         let tab = |title: &str, rows| PropertiesTab::new(tl!(title).to_string(), rows);
         let own = |tab: PropertiesTab| if editable { tab } else { tab.read_only(None) };
         vec![
             own(tab("Description", self.description_rows(doc))),
             own(tab("Initial View", initial_view_rows(doc))),
-            tab("Security", security_rows(doc)),
+            tab("Security", security_rows(doc, &allows)),
             tab("Fonts", font_rows(doc)),
             tab("Custom", vec![custom_row(doc.custom_info().len(), editable, doc.custom_info())]),
             tab("Advanced", self.advanced_rows(doc, editable)),
@@ -389,7 +392,8 @@ impl PdfCraftApp {
         ]);
         // Each incremental update is a revision; earlier ones open as their own document.
         let ends = doc.revision_ends();
-        if ends.len() > 1 {
+        // free-pdf-sdk: a revision opens as a new document tab, an app feature.
+        if ends.len() > 1 && self.profile.allows_feature(crate::features::Feature::App) {
             let buttons = (1..ends.len())
                 .rev()
                 .take(12)
@@ -452,12 +456,13 @@ fn initial_view_rows(doc: &Document) -> Vec<PropertyRow> {
     ]
 }
 
-fn security_rows(doc: &Document) -> Vec<PropertyRow> {
+/// The Security tab; its buttons are the `protect.*` commands `allows` lets run (free-pdf-sdk: the profile's).
+fn security_rows(doc: &Document, allows: &dyn Fn(&str) -> bool) -> Vec<PropertyRow> {
     let button = |id: &str, text: &str| (id.to_owned(), tl!(text).to_string());
     let Some(sec) = doc.security_summary() else {
         let mut rows =
             vec![value("Security method", tl!("No security").to_string()), value("Restrictions", tl!("None — everything is allowed").to_string())];
-        if doc.allows_security_change() {
+        if doc.allows_security_change() && allows("protect.password") {
             rows.push(action_row("security.actions", "Security", None, vec![button("protect.password", "Protect using password…")]));
         }
         return rows;
@@ -482,7 +487,10 @@ fn security_rows(doc: &Document) -> Vec<PropertyRow> {
         }
         actions.push(button("protect.password", "Change settings…"));
         actions.push(button("protect.remove", "Remove security"));
-        rows.push(action_row("security.actions", "Security", None, actions));
+        actions.retain(|(id, _)| allows(id));
+        if !actions.is_empty() {
+            rows.push(action_row("security.actions", "Security", None, actions));
+        }
     }
     let p = sec.permissions;
     let allowed = |on: bool| tl!(if on { "Allowed" } else { "Not allowed" }).to_string();

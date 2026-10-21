@@ -76,6 +76,11 @@ struct Asked {
 
 /// Shows the signing dialog while a signing draft is open, and carries out what it asks.
 pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+    // free-pdf-sdk: managing digital IDs and signing are digital signatures, whatever opened the dialog.
+    if !app.profile.allows_feature(crate::features::Feature::DigitalSignatures) {
+        app.sign_draft = None;
+        return;
+    }
     let Some(step) = app.sign_draft.as_ref().map(|d| d.step) else { return };
     // The time as the signature will show it (signing takes the session clock then).
     let date = sign::pdf::display_date(&app.session.signing_date());

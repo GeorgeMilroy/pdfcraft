@@ -101,10 +101,30 @@ enum Child {
     Buttons,
 }
 
+/// free-pdf-sdk: what the profile lets the panel offer: Validate all (`sign.validate`), signing, trusting and exporting
+/// (digital signatures), and opening a signed version (a new document tab, an app feature).
+#[derive(Clone, Copy)]
+pub(crate) struct Offers {
+    validate: bool,
+    manage: bool,
+    open_files: bool,
+}
+
+impl Offers {
+    pub(crate) fn of(profile: &crate::profile::UiProfile) -> Self {
+        use crate::features::Feature;
+        Offers {
+            validate: profile.allows_id("sign.validate"),
+            manage: profile.allows_feature(Feature::DigitalSignatures),
+            open_files: profile.allows_feature(Feature::App),
+        }
+    }
+}
+
 /// The lines under the head of `s`, in the order they show.
-fn children(s: &SignatureInfo) -> Vec<Child> {
+fn children(s: &SignatureInfo, offers: Offers) -> Vec<Child> {
     if !s.signed {
-        return vec![Child::Sign];
+        return if offers.manage { vec![Child::Sign] } else { Vec::new() };
     }
     let mut lines = vec![Child::Status];
     // Each detail is a whole sentence of ours plus what the signature itself says; said in the
@@ -184,7 +204,7 @@ fn head_row(s: &SignatureInfo, open: bool) -> ListRow<'static> {
 }
 
 /// One line under a head. The buttons and the page link put what they ask for in `action`.
-fn line_row<'a>(s: &SignatureInfo, child: &Child, action: &'a RefCell<Option<PanelAction>>) -> ListRow<'a> {
+fn line_row<'a>(s: &SignatureInfo, child: &Child, action: &'a RefCell<Option<PanelAction>>, offers: Offers) -> ListRow<'a> {
     let row = |label: Label| ListRow::new(label).depth(1);
     match child {
         Child::Sign => {
@@ -221,6 +241,7 @@ fn line_row<'a>(s: &SignatureInfo, child: &Child, action: &'a RefCell<Option<Pan
             // the Certificate Viewer's Trust tab, which names that certificate.
             if let Some(c) = s.certificate.as_ref()
                 && s.status == SignatureStatus::Unknown
+                && offers.manage
             {
                 let c = c.clone();
                 row = row.below(Button::new(tl!("Add to trusted certificates")), move |out| {
@@ -230,11 +251,13 @@ fn line_row<'a>(s: &SignatureInfo, child: &Child, action: &'a RefCell<Option<Pan
                 });
             }
             let (len, revision) = (s.signed_len, s.revision);
-            row = row.below(Button::new(tl!("View signed version")), move |out| {
-                if out.clicked() {
-                    *action.borrow_mut() = Some(PanelAction::ViewSigned { len, revision });
-                }
-            });
+            if offers.open_files {
+                row = row.below(Button::new(tl!("View signed version")), move |out| {
+                    if out.clicked() {
+                        *action.borrow_mut() = Some(PanelAction::ViewSigned { len, revision });
+                    }
+                });
+            }
             if let Some(c) = &s.certificate {
                 let mut chain = vec![c.clone()];
                 chain.extend(s.chain.iter().filter(|x| x.raw != c.raw).cloned());
@@ -244,11 +267,13 @@ fn line_row<'a>(s: &SignatureInfo, child: &Child, action: &'a RefCell<Option<Pan
                     }
                 });
                 let c = c.clone();
-                row = row.below(Button::new(tl!("Export certificate…")), move |out| {
-                    if out.clicked() {
-                        *action.borrow_mut() = Some(PanelAction::ExportCertificate(Box::new(c)));
-                    }
-                });
+                if offers.manage {
+                    row = row.below(Button::new(tl!("Export certificate…")), move |out| {
+                        if out.clicked() {
+                            *action.borrow_mut() = Some(PanelAction::ExportCertificate(Box::new(c)));
+                        }
+                    });
+                }
             }
             row
         }
@@ -256,23 +281,23 @@ fn line_row<'a>(s: &SignatureInfo, child: &Child, action: &'a RefCell<Option<Pan
 }
 
 /// The Signatures panel body.
-pub(crate) fn panel(ui: &mut egui::Ui, sigs: &[SignatureInfo], open: &mut OpenSet<String>) -> Option<PanelAction> {
+pub(crate) fn panel(ui: &mut egui::Ui, sigs: &[SignatureInfo], open: &mut OpenSet<String>, offers: Offers) -> Option<PanelAction> {
     let action = RefCell::new(None);
     Stack::new().show(ui, |ui, _| {
-        if Button::new(tl!("Validate all")).show(ui).clicked() {
+        if offers.validate && Button::new(tl!("Validate all")).show(ui).clicked() {
             *action.borrow_mut() = Some(PanelAction::Validate);
         }
         if sigs.is_empty() {
             Notice::new(Tone::Info, tl!("This document has no signatures.")).show(ui);
             return;
         }
-        let mut ordered: Vec<(&SignatureInfo, Vec<Child>)> = sigs.iter().map(|s| (s, children(s))).collect();
+        let mut ordered: Vec<(&SignatureInfo, Vec<Child>)> = sigs.iter().map(|s| (s, children(s, offers))).collect();
         ordered.sort_by_key(|(s, _)| (!s.signed, s.revision));
         let heads: Vec<SigRow> = ordered.iter().map(|(s, _)| SigRow::Head(s.field.clone())).collect();
         let fields: Vec<String> = ordered.iter().map(|(s, _)| s.field.clone()).collect();
         let mut entries = Vec::new();
         for (s, lines) in &ordered {
-            entries.push((SigRow::Head(s.field.clone()), 0, true));
+            entries.push((SigRow::Head(s.field.clone()), 0, !lines.is_empty()));
             if open.is_open(&s.field) {
                 entries.extend((0..lines.len()).map(|i| (SigRow::Line(s.field.clone(), i), 1, false)));
             }
@@ -288,7 +313,7 @@ pub(crate) fn panel(ui: &mut egui::Ui, sigs: &[SignatureInfo], open: &mut OpenSe
                     None => ListRow::new(Label::Empty),
                 },
                 SigRow::Line(field, i) => match find(field).and_then(|(s, lines)| lines.get(*i).map(|c| (s, c))) {
-                    Some((s, child)) => line_row(s, child, &action),
+                    Some((s, child)) => line_row(s, child, &action, offers),
                     None => ListRow::new(Label::Empty),
                 },
             },

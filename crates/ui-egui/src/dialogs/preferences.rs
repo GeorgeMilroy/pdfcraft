@@ -23,6 +23,7 @@ use egui::Ui;
 use crate::PdfCraftApp;
 use crate::canvas::{Fit, PageDisplay, ViewDefaults};
 use crate::colour_picker::PickerHost;
+use crate::features::Feature;
 use crate::i18n::{self, Lang};
 use crate::scroll_speed::ScrollSpeed;
 use crate::state::Mode;
@@ -414,7 +415,20 @@ fn date_language_picker_name(ctx: &egui::Context, l: &pdfcraft_engine::dates::Da
 
 impl PreferencesModel for Prefs<'_> {
     fn pages(&self) -> Vec<PageSpec<'_>> {
-        vec![self.general_page(), self.appearance_page(), self.documents_page(), self.comment_page(), self.fill_sign_page(), self.javascript_page()]
+        let mut pages = vec![self.general_page(), self.appearance_page(), self.documents_page()];
+        // free-pdf-sdk: the pages below are for features the profile may turn off; each shows with its feature.
+        let profile = &self.app.profile;
+        let comments = [Feature::Comments, Feature::Markup, Feature::Shapes, Feature::Ink, Feature::Stamps, Feature::Measurement];
+        if comments.into_iter().any(|f| profile.allows_feature(f)) {
+            pages.push(self.comment_page());
+        }
+        if profile.allows_feature(Feature::FillSign) {
+            pages.push(self.fill_sign_page());
+        }
+        if profile.allows_feature(Feature::JavaScript) {
+            pages.push(self.javascript_page());
+        }
+        pages
     }
 
     fn set(&mut self, key: &str, value: PrefValue) {
@@ -525,6 +539,11 @@ impl PreferencesModel for Prefs<'_> {
 
     fn custom_page(&mut self, ui: &mut Ui, page: &str) -> bool {
         if page != "appearance" {
+            return false;
+        }
+        // free-pdf-sdk: the theme modes are the `view.theme.*` commands; without any the page keeps its other rows.
+        let modes = [craft::theme::ModeChoice::System, craft::theme::ModeChoice::Light, craft::theme::ModeChoice::Dark];
+        if !modes.into_iter().any(|mode| self.app.allows_theme_mode(mode)) {
             return false;
         }
         let before = self.selection.clone();
@@ -693,6 +712,11 @@ impl PreferencesDraft for Prefs<'_> {
 }
 
 impl Prefs<'_> {
+    /// free-pdf-sdk: the workspace modes the profile shows: one with its own tool group only while that group shows.
+    fn offered_modes(&self) -> Table<'static, Mode> {
+        mode_table().into_iter().filter(|(mode, ..)| mode.tool_group().is_none_or(|group| self.app.shows_tool_group(group))).collect()
+    }
+
     fn general_page(&self) -> PageSpec<'_> {
         let d = &*self.draft;
         let t = &self.texts;
@@ -776,7 +800,8 @@ impl Prefs<'_> {
         let d = &*self.draft;
         let v = &d.view_defaults;
         let rows = vec![
-            choice_row("view.mode", tl!("Default workspace mode"), d.default_mode, &mode_table())
+            // free-pdf-sdk: Edit, Convert and E-Sign open their tool group: offered while the profile shows it.
+            choice_row("view.mode", tl!("Default workspace mode"), d.default_mode, &self.offered_modes())
                 .help(tl!("Used when opening PDFs. An explicit launch or control mode takes precedence for the session.")),
             choice_row("view.layout", tl!("Default page display"), v.display, &layout_table()),
             RowSpec::new("view.continuous", tl!("Continuous scrolling"), RowKind::Bool(v.continuous)),
@@ -802,14 +827,15 @@ impl Prefs<'_> {
 
     fn comment_page(&self) -> PageSpec<'_> {
         let d = &*self.draft;
-        let rows = vec![
-            RowSpec::new("comment.author", tl!("Name on new comments"), RowKind::Text(d.author.as_str())),
-            RowSpec::new(
+        let mut rows = vec![RowSpec::new("comment.author", tl!("Name on new comments"), RowKind::Text(d.author.as_str()))];
+        // free-pdf-sdk: highlights are markup.
+        if self.app.profile.allows_feature(Feature::Markup) {
+            rows.push(RowSpec::new(
                 "comment.hide_hover",
                 tl!("Hide hover previews for highlights without comment text"),
                 RowKind::Bool(d.hide_empty_highlight_hover),
-            ),
-        ];
+            ));
+        }
         PageSpec::new("comment", tl!("Comment"), rows)
     }
 

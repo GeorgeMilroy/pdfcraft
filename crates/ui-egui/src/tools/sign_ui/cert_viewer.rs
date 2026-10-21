@@ -109,8 +109,8 @@ fn rows(tab: CertTab, c: &Certificate) -> Vec<(&'static str, String)> {
 }
 
 /// The viewer's content: the chain beside the selected certificate's tabs. A request to trust the selected
-/// certificate goes to `trust`.
-fn body(ui: &mut egui::Ui, v: &mut CertViewer, trusted: &[Certificate], trust: &mut Option<Certificate>) {
+/// certificate goes to `trust`; free-pdf-sdk: offered only to `manage` (digital signatures).
+fn body(ui: &mut egui::Ui, v: &mut CertViewer, trusted: &[Certificate], trust: &mut Option<Certificate>, manage: bool) {
     Text::new(tl!("This dialog shows the details of a certificate and its chain.")).show(ui);
     Row::new().show(ui, |ui, _| {
         let len = v.chain.len();
@@ -157,7 +157,7 @@ fn body(ui: &mut egui::Ui, v: &mut CertViewer, trusted: &[Certificate], trust: &
                         tl!("This certificate is not trusted. Signatures made with it show an unknown identity.")
                     })
                     .show(ui);
-                    if !is_trusted && Button::new(tl!("Add to Trusted Certificates")).show(ui).clicked() {
+                    if !is_trusted && manage && Button::new(tl!("Add to Trusted Certificates")).show(ui).clicked() {
                         *trust = Some(c.clone());
                     }
                 }
@@ -178,13 +178,17 @@ fn body(ui: &mut egui::Ui, v: &mut CertViewer, trusted: &[Certificate], trust: &
 /// drop it.
 pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let trusted = app.session.trusted_certificates().to_vec();
+    // free-pdf-sdk: without digital signatures the viewer only shows: no Add to Trusted Certificates, no Export.
+    let manage = app.profile.allows_feature(crate::features::Feature::DigitalSignatures);
     let Some(v) = app.cert_viewer.as_mut() else { return };
     v.selected = v.selected.min(v.chain.len().saturating_sub(1));
     let mut trust = None;
-    let shown = Dialog::new(tl!("Certificate Viewer"))
-        .buttons([FooterButton::new(tl!("Export…"), DialogRole::Other).stays_open(true), FooterButton::new(tl!("OK"), DialogRole::Accept)])
-        .show(ui, |ui, _| body(ui, v, &trusted, &mut trust));
-    let export = if shown.output.picked == Some(0) { v.chain.get(v.selected).cloned() } else { None };
+    let ok = FooterButton::new(tl!("OK"), DialogRole::Accept);
+    let dialog = Dialog::new(tl!("Certificate Viewer"));
+    let dialog =
+        if manage { dialog.buttons([FooterButton::new(tl!("Export…"), DialogRole::Other).stays_open(true), ok]) } else { dialog.buttons([ok]) };
+    let shown = dialog.show(ui, |ui, _| body(ui, v, &trusted, &mut trust, manage));
+    let export = if manage && shown.output.picked == Some(0) { v.chain.get(v.selected).cloned() } else { None };
     let close = shown.output.closed.is_some();
     if let Some(c) = trust {
         app.trust_certificate(c);

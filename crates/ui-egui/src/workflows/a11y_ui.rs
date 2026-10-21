@@ -18,7 +18,7 @@ use craft::ui::layout_components::Stack;
 use craft::ui::list::{List, ListRow, RowInk, ThumbAspect, ThumbSize};
 use craft::ui::menu::Menu;
 use craft::ui::notices::{Notice, NoticeAction, NoticeIcon};
-use craft::ui::patterns::form_dialogs::{DialogFields, FormDialog, HostedParamDialog, Param, ParamDialog, ParamKind};
+use craft::ui::patterns::form_dialogs::{DialogFields, FormButtons, FormDialog, HostedParamDialog, Param, ParamDialog, ParamKind};
 use craft::ui::primitives::{IconSpec, has_icon};
 use craft::ui::sections::Section;
 use craft::ui::text::{AltText, AltTextField};
@@ -27,6 +27,7 @@ use pdfcraft_cos::ObjRef;
 use pdfcraft_engine::DocId;
 use pdfcraft_engine::a11y::{Category, Figure, Options, Report, Rule, Status};
 
+use crate::features::Feature;
 use crate::{PdfCraftApp, PropsTab, RightPanel};
 
 /// The options dialog's settings (kept for the session, like Acrobat's).
@@ -128,8 +129,9 @@ fn options_fields(o: &A11yOptions, pages: usize) -> DialogFields {
     fields
 }
 
-/// The options dialog over its values.
-fn options_dialog(fields: &mut DialogFields, pages: usize, current: usize) -> ParamDialog<'_> {
+/// The options dialog over its values. free-pdf-sdk: the report options only with `report` (the report is a file
+/// written beside the document, a copy the profile may refuse).
+fn options_dialog(fields: &mut DialogFields, pages: usize, current: usize, report: bool) -> ParamDialog<'_> {
     let _category = shown_category(fields);
     let on = Rule::ALL.into_iter().filter(|r| fields.bool(&rule_key(*r)) == Some(true)).count();
     let heading = crate::i18n::fmt(
@@ -137,14 +139,17 @@ fn options_dialog(fields: &mut DialogFields, pages: usize, current: usize) -> Pa
         &[("on", &on.to_string()), ("all", &Rule::ALL.len().to_string())],
     );
     let categories = Category::ALL.into_iter().map(|c| (category_id(c), tl!(c.label()).into())).collect();
-    let mut params = vec![
-        Param::section(tl!("Report Options")),
-        Param::new("create_report", tl!("Create accessibility report"), ParamKind::bool(false)),
+    let mut params = Vec::new();
+    if report {
+        params.push(Param::section(tl!("Report Options")));
+        params.push(Param::new("create_report", tl!("Create accessibility report"), ParamKind::bool(false)));
+    }
+    params.extend([
         PageRangeOptions::param("range", tl!("Page Range"), pages, current, PageRangeChoices::FromTo),
         // Keyed apart from its changing label, so the section keeps its identity as the count moves.
         Param::new("section:checking", heading, ParamKind::Section),
         Param::new("category", tl!("Category:"), ParamKind::choice(categories, Some(category_id(Category::Document)))),
-    ];
+    ]);
     for rule in Rule::ALL {
         params
             .push(Param::new(rule_key(rule), tl!(rule.description()), ParamKind::bool(true)).visible_when("category", category_id(rule.category())));
@@ -179,7 +184,8 @@ pub(crate) fn open_a11y_options(app: &mut PdfCraftApp, ctx: &egui::Context) {
     let pages = doc.info.pages.len().max(1);
     let current = app.views.get(index).map_or(1, |v| v.current() + 1);
     let fields = options_fields(&app.a11y_options, pages);
-    app.dialogs.open(HostedParamDialog::new(ctx, "a11y.options", fields, move |fields| options_dialog(fields, pages, current)));
+    let report = app.profile.allows_feature(Feature::Download);
+    app.dialogs.open(HostedParamDialog::new(ctx, "a11y.options", fields, move |fields| options_dialog(fields, pages, current, report)));
 }
 
 /// What the dialogs of this module answered: called once a pass, after the host ran.
@@ -332,8 +338,29 @@ fn summary(report: &Report) -> String {
     }
 }
 
-/// The Accessibility Checker panel.
-pub(crate) fn panel(ui: &mut Ui, state: &mut A11yState, doc: DocId) -> Option<PanelAction> {
+/// free-pdf-sdk: what the profile lets the Accessibility panel offer.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PanelOffers {
+    /// Checking (`a11y.check`): its options.
+    pub check: bool,
+    /// The report, a file written beside the document (Download).
+    pub report: bool,
+    /// Fixes, which change the document (Accessibility).
+    pub fix: bool,
+}
+
+impl PanelOffers {
+    pub(crate) fn of(profile: &crate::profile::UiProfile) -> Self {
+        Self {
+            check: profile.allows_id("a11y.check"),
+            report: profile.allows_feature(Feature::Download),
+            fix: profile.allows_feature(Feature::Accessibility),
+        }
+    }
+}
+
+/// The Accessibility Checker panel; free-pdf-sdk: offering only what `offers` allows.
+pub(crate) fn panel(ui: &mut Ui, state: &mut A11yState, doc: DocId, offers: PanelOffers) -> Option<PanelAction> {
     let A11yState { report, previous, collapsed, expanded, explain, menu, .. } = state;
     let mut action = None;
     let Some((_, report)) = report.as_ref().filter(|(d, _)| *d == doc) else {
@@ -342,8 +369,11 @@ pub(crate) fn panel(ui: &mut Ui, state: &mut A11yState, doc: DocId) -> Option<Pa
         if has_icon(&icon) {
             notice = notice.icon(NoticeIcon::Custom(IconSpec::svg(icon)));
         }
-        let shown = notice.action(NoticeAction::new(tl!("Check for accessibility"))).show(ui);
-        if shown.action == Some(0) {
+        if offers.check {
+            notice = notice.action(NoticeAction::new(tl!("Check for accessibility")));
+        }
+        let shown = notice.show(ui);
+        if offers.check && shown.action == Some(0) {
             action = Some(PanelAction::Options);
         }
         return action;
@@ -354,7 +384,7 @@ pub(crate) fn panel(ui: &mut Ui, state: &mut A11yState, doc: DocId) -> Option<Pa
     if Button::new(tl!("Check again")).show(ui).response().clicked() {
         action = Some(PanelAction::CheckAgain);
     }
-    if Button::new(tl!("Report")).show(ui).response().clicked() {
+    if offers.report && Button::new(tl!("Report")).show(ui).response().clicked() {
         action = Some(PanelAction::ShowReport);
     }
     if failed > 0 && manual > 0 {
@@ -462,23 +492,30 @@ pub(crate) fn panel(ui: &mut Ui, state: &mut A11yState, doc: DocId) -> Option<Pa
     }
     if let Some(rule) = *menu {
         let status = report.result(rule).map(|r| r.status);
-        let entries = [
-            Entry::new(String::from("fix"), tl!("Fix")).enabled(fixable(rule) && status == Some(Status::Failed)),
+        let mut entries = Vec::new();
+        if offers.fix {
+            entries.push(Entry::new(String::from("fix"), tl!("Fix")).enabled(fixable(rule) && status == Some(Status::Failed)));
+        }
+        entries.extend([
             Entry::new(String::from("skip"), tl!("Skip Rule")).enabled(status != Some(Status::Skipped)),
             Entry::new(String::from("explain"), tl!("Explain")),
             Entry::separator(),
             Entry::new(String::from("again"), tl!("Check Again")),
-            Entry::new(String::from("report"), tl!("Show Report")),
-            Entry::new(String::from("options"), tl!("Options…")),
-        ];
+        ]);
+        if offers.report {
+            entries.push(Entry::new(String::from("report"), tl!("Show Report")));
+        }
+        if offers.check {
+            entries.push(Entry::new(String::from("options"), tl!("Options…")));
+        }
         let shown = Menu::context(tl!("Accessibility results"), &out.response).pick(ui, &entries);
         match shown.picked.as_deref() {
-            Some("fix") => action = Some(PanelAction::Fix(rule)),
+            Some("fix") if offers.fix => action = Some(PanelAction::Fix(rule)),
             Some("skip") => action = Some(PanelAction::Skip(rule)),
             Some("explain") => *explain = if *explain == Some(rule) { None } else { Some(rule) },
             Some("again") => action = Some(PanelAction::CheckAgain),
-            Some("report") => action = Some(PanelAction::ShowReport),
-            Some("options") => action = Some(PanelAction::Options),
+            Some("report") if offers.report => action = Some(PanelAction::ShowReport),
+            Some("options") if offers.check => action = Some(PanelAction::Options),
             _ => {}
         }
         if shown.closed.is_some() {
@@ -569,6 +606,9 @@ impl PdfCraftApp {
 
     /// Save the accessibility report (HTML) for the last check, checking first if needed.
     pub fn show_accessibility_report(&mut self) {
+        if !self.profile.allows_feature(Feature::Download) {
+            return;
+        }
         let Some((_, id)) = self.active_ids() else { return };
         if !self.a11y.report.as_ref().is_some_and(|(d, _)| *d == id) {
             let create = std::mem::replace(&mut self.a11y_options.create_report, false);
@@ -599,7 +639,8 @@ impl PdfCraftApp {
     pub(crate) fn a11y_action(&mut self, ctx: &egui::Context, index: usize, action: PanelAction) {
         match action {
             PanelAction::CheckAgain => self.run_accessibility_check(),
-            PanelAction::Options => open_a11y_options(self, ctx),
+            PanelAction::Options if self.profile.allows_id("a11y.check") => open_a11y_options(self, ctx),
+            PanelAction::Options => {}
             PanelAction::ShowReport => self.show_accessibility_report(),
             PanelAction::GoTo(p, bbox) => self.a11y_show_on_page(index, p, bbox),
             PanelAction::GoToTag(object, page, bbox) => {
@@ -629,6 +670,7 @@ impl PdfCraftApp {
                     }
                 }
             }
+            PanelAction::Fix(_) if !self.profile.allows_feature(Feature::Accessibility) => {}
             PanelAction::Fix(rule) => {
                 let Some((_, id)) = self.active_ids() else { return };
                 match rule {
@@ -731,6 +773,8 @@ pub struct AltTextDialog {
     generation: u64,
     value: AltTextValue,
     open: bool,
+    /// free-pdf-sdk: whether the profile allows accessibility fixes; without them the text only shows (no Save & Close).
+    fix: bool,
 }
 
 impl StackDialog for AltTextDialog {
@@ -745,54 +789,50 @@ impl StackDialog for AltTextDialog {
     }
 
     fn show(&mut self, ui: &mut Ui, _: &DialogStack) -> Option<DialogResult<AltTextAnswer>> {
-        let AltTextDialog { figures, shots, bytes, password, doc, generation, value, open, .. } = self;
+        let AltTextDialog { figures, shots, bytes, password, doc, generation, value, open, fix, .. } = self;
         let ppp = ui.ctx().pixels_per_point();
         let n = figures.len();
-        let shown = FormDialog::new(tl!("Set Alternate Text"), Bind::bound(&mut *value))
-            .opened(Bind::bound(&mut *open))
-            .ok_label(tl!("Save & Close"))
-            .show(ui, |ui, _, value| {
-                let i = value.index.min(n.saturating_sub(1));
-                value.index = i;
-                let (Some(figure), Some(text), Some(decorative)) = (figures.get(i), value.texts.get_mut(i), value.decorative.get_mut(i)) else {
-                    return true;
-                };
-                Stack::new().show(ui, |ui, _| {
-                    let page = figure.page.map(|p| crate::i18n::fmt(tl!(" on page {p}"), &[("p", &(p + 1).to_string())])).unwrap_or_default();
-                    Text::new(crate::i18n::fmt(
-                        tl!("Figure {i} of {n}{page}"),
-                        &[("i", &(i + 1).to_string()), ("n", &n.to_string()), ("page", &page)],
-                    ))
+        let form = FormDialog::new(tl!("Set Alternate Text"), Bind::bound(&mut *value)).opened(Bind::bound(&mut *open)).ok_label(tl!("Save & Close"));
+        let form = if *fix { form } else { form.buttons(FormButtons::Close) };
+        let shown = form.show(ui, |ui, _, value| {
+            let i = value.index.min(n.saturating_sub(1));
+            value.index = i;
+            let (Some(figure), Some(text), Some(decorative)) = (figures.get(i), value.texts.get_mut(i), value.decorative.get_mut(i)) else {
+                return true;
+            };
+            Stack::new().show(ui, |ui, _| {
+                let page = figure.page.map(|p| crate::i18n::fmt(tl!(" on page {p}"), &[("p", &(p + 1).to_string())])).unwrap_or_default();
+                Text::new(crate::i18n::fmt(tl!("Figure {i} of {n}{page}"), &[("i", &(i + 1).to_string()), ("n", &n.to_string()), ("page", &page)]))
                     .shade(Shade::Muted)
                     .show(ui);
-                    // The picture renders once per key: the dialog keeps no image of its own.
-                    let key = {
-                        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                        (*doc, *generation, figure.obj.num).hash(&mut hasher);
-                        hasher.finish()
-                    };
-                    let shot = shots.get(i).and_then(Option::as_ref);
-                    let render = || figure_image(bytes, password.as_deref(), shot, ppp);
-                    Picture::new(tl!("Figure"), key, &render).aspect(ThumbAspect::new(19, 11)).extent(PictureSize::Sample(ThumbSize::Large)).show(ui);
-                    let mut alt = AltText::new(text.clone()).decorative(*decorative);
-                    AltTextField::new(tl!("Alternate text"), Bind::bound(&mut alt)).show(ui);
-                    if let Some(typed) = alt.text.same() {
-                        *text = typed.clone();
-                    }
-                    if let Some(on) = alt.decorative.same() {
-                        *decorative = *on;
-                    }
-                    let back = IconButton::new(IconSpec::svg(IconId::new("chevron_left"))).label(tl!("Previous figure")).enabled(i > 0).show(ui);
-                    let next = IconButton::new(IconSpec::svg(IconId::new("chevron_right"))).label(tl!("Next figure")).enabled(i + 1 < n).show(ui);
-                    if back.response().clicked() {
-                        value.index = i.saturating_sub(1);
-                    }
-                    if next.response().clicked() {
-                        value.index = (i + 1).min(n.saturating_sub(1));
-                    }
-                });
-                true
+                // The picture renders once per key: the dialog keeps no image of its own.
+                let key = {
+                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                    (*doc, *generation, figure.obj.num).hash(&mut hasher);
+                    hasher.finish()
+                };
+                let shot = shots.get(i).and_then(Option::as_ref);
+                let render = || figure_image(bytes, password.as_deref(), shot, ppp);
+                Picture::new(tl!("Figure"), key, &render).aspect(ThumbAspect::new(19, 11)).extent(PictureSize::Sample(ThumbSize::Large)).show(ui);
+                let mut alt = AltText::new(text.clone()).decorative(*decorative);
+                AltTextField::new(tl!("Alternate text"), Bind::bound(&mut alt)).show(ui);
+                if let Some(typed) = alt.text.same() {
+                    *text = typed.clone();
+                }
+                if let Some(on) = alt.decorative.same() {
+                    *decorative = *on;
+                }
+                let back = IconButton::new(IconSpec::svg(IconId::new("chevron_left"))).label(tl!("Previous figure")).enabled(i > 0).show(ui);
+                let next = IconButton::new(IconSpec::svg(IconId::new("chevron_right"))).label(tl!("Next figure")).enabled(i + 1 < n).show(ui);
+                if back.response().clicked() {
+                    value.index = i.saturating_sub(1);
+                }
+                if next.response().clicked() {
+                    value.index = (i + 1).min(n.saturating_sub(1));
+                }
             });
+            true
+        });
         match (shown.accepted, shown.closed) {
             (Some(value), _) => Some(DialogResult::Ok(AltTextAnswer { figures: figures.clone(), value })),
             (None, Some(_)) => Some(DialogResult::Cancel),
@@ -824,6 +864,7 @@ pub(crate) fn open_alt_text(app: &mut PdfCraftApp, ctx: &egui::Context) {
         },
         figures,
         open: true,
+        fix: app.profile.allows_feature(Feature::Accessibility),
     };
     // A second request while the dialog is open leaves it as it is.
     let _ = app.dialogs.open_unless_open_in(ctx, dialog);
@@ -838,6 +879,10 @@ impl PdfCraftApp {
 
     /// Save & Close: one undo step for every change.
     pub(crate) fn save_alt_text(&mut self, ctx: &egui::Context, answer: AltTextAnswer) {
+        // free-pdf-sdk: without accessibility fixes the figures' text only shows.
+        if !self.profile.allows_feature(Feature::Accessibility) {
+            return;
+        }
         let AltTextAnswer { figures, value: d } = answer;
         let mut edits = Vec::new();
         for (k, f) in figures.iter().enumerate() {

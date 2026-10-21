@@ -289,6 +289,9 @@ impl PdfCraftApp {
         result: Result<(Arc<Vec<u8>>, String), pdfcraft_engine::EditError>,
         destination: Option<String>,
     ) {
+        if !self.profile.allows_feature(crate::features::Feature::Download) {
+            return;
+        }
         let Some(doc) = self.session.get(id) else { return };
         let (before, name) = (doc.bytes.len(), optimized_name(&doc.name, kind));
         let folder = doc.path.as_deref().and_then(|p| Path::new(p).parent()).map(Path::to_path_buf);
