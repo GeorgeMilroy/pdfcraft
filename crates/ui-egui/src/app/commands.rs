@@ -70,6 +70,48 @@ impl PdfCraftApp {
                 self.put_down_edit_text(ctx);
             }
         }
+        // free-pdf-sdk: the page's own paragraphs are Edit text & images'. One still open when the profile stops offering
+        // that tool (under Add text, or with the Edit panel open) is applied and closed, as putting the tool down does:
+        // left open, its page would show the paragraph's text removed and no editor over it.
+        if let Some(ctx) = ctx
+            && !crate::panels::offers(&self.profile, "edit.edit_text")
+            && let Some(ed) = self.active.and_then(|i| self.views.get_mut(i)).and_then(|v| v.session.line_editor.take())
+            && let Some(edit) = edit_text_ui::finished_edit(ed)
+        {
+            self.apply_edit(ctx, edit);
+        }
+        // free-pdf-sdk: a text box holding characters the standard fonts can't draw can't be applied. Once the profile
+        // hides both tools that edit added text, Edit text & images and Add text, while it still allows editing
+        // content, nothing is left to correct it with: it is dropped, in every tab, with the notice a refused edit
+        // gives. Kept on the page, it took typing the profile refuses and applied that typing once the characters were
+        // gone; out of sight, it held Save and Undo back.
+        if self.profile.allows_feature(features::Feature::EditContent)
+            && !crate::panels::offers(&self.profile, "edit.edit_text")
+            && !crate::panels::offers(&self.profile, "edit.text")
+            && self.views.iter().any(|v| v.session.content.blocked().is_some())
+        {
+            for view in &mut self.views {
+                if view.session.content.blocked().is_some() {
+                    view.session.content.draft = None;
+                }
+            }
+            self.notify(tl!("Not allowed"));
+        }
+        // free-pdf-sdk: added text is the work of Edit text & images and of Add text. A text box still open when the
+        // profile hides both is applied and closed, as clicking away applies it: the page no longer shows it or takes
+        // its typing (text it retypes shows as removed), yet Save and Undo would still apply it. A box open while the
+        // profile refuses editing content at all stays as it was.
+        if let Some(ctx) = ctx
+            && self.profile.allows_feature(features::Feature::EditContent)
+            && !crate::panels::offers(&self.profile, "edit.edit_text")
+            && !crate::panels::offers(&self.profile, "edit.text")
+            && let Some(view) = self.active.and_then(|i| self.views.get_mut(i))
+            && view.session.content.draft.is_some()
+            && let Some(added) = self.session.get(view.id).map(|d| d.added().to_vec())
+            && let Some(edit) = view.session.content.finish_draft(&added)
+        {
+            self.apply_edit(ctx, edit);
+        }
         if let LeftPanel::Tool(id) = self.left
             && !self.shows_tool_group(id)
         {
