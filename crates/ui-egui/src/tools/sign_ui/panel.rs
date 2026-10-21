@@ -124,12 +124,37 @@ pub(super) enum Child {
     Button(Label, PanelAction),
 }
 
+/// free-pdf-sdk: what the profile lets the panel offer: Validate all (`sign.validate`), signing, trusting and exporting
+/// (digital signatures), and opening a signed version (a new document tab, an app feature).
+#[derive(Clone, Copy)]
+pub(crate) struct Offers {
+    validate: bool,
+    manage: bool,
+    open_files: bool,
+}
+
+impl Offers {
+    pub(crate) fn of(profile: &crate::profile::UiProfile) -> Self {
+        use crate::features::Feature;
+        Offers {
+            validate: profile.allows_id("sign.validate"),
+            manage: profile.allows_feature(Feature::DigitalSignatures),
+            open_files: profile.allows_feature(Feature::App),
+        }
+    }
+}
+
 /// The lines under the head of `s`, in the order they show.
-pub(super) fn children(s: &SignatureInfo) -> Vec<Child> {
+/// free-pdf-sdk: the actions only as `offers` allows.
+pub(super) fn children(s: &SignatureInfo, offers: Offers) -> Vec<Child> {
     if !s.signed {
         // The writer refuses a read-only field, so the panel does not offer to sign it, and says
         // why instead of showing an empty expansion.
-        return vec![if s.read_only { Child::ReadOnly } else { Child::Sign }];
+        return match (offers.manage, s.read_only) {
+            (false, _) => Vec::new(),
+            (true, true) => vec![Child::ReadOnly],
+            (true, false) => vec![Child::Sign],
+        };
     }
     let mut lines = vec![Child::Status];
     // Each detail is a whole sentence of ours plus what the signature itself says; said in the
@@ -161,15 +186,20 @@ pub(super) fn children(s: &SignatureInfo) -> Vec<Child> {
     // Trust only the signer shown above. The Certificate Viewer handles trust in an issuer.
     if let Some(c) = &s.certificate
         && s.status == SignatureStatus::Unknown
+        && offers.manage
     {
         lines.push(Child::Button(tl!("Add to trusted certificates").into(), PanelAction::Trust(Box::new(c.clone()))));
     }
-    lines.push(Child::Button(tl!("View signed version").into(), PanelAction::ViewSigned { len: s.signed_len, revision: s.revision }));
+    if offers.open_files {
+        lines.push(Child::Button(tl!("View signed version").into(), PanelAction::ViewSigned { len: s.signed_len, revision: s.revision }));
+    }
     if let Some(c) = &s.certificate {
         let mut chain = vec![c.clone()];
         chain.extend(s.chain.iter().filter(|x| x.raw != c.raw).cloned());
         lines.push(Child::Button(tl!("Show certificate…").into(), PanelAction::ViewCertificate(chain)));
-        lines.push(Child::Button(tl!("Export certificate…").into(), PanelAction::ExportCertificate(Box::new(c.clone()))));
+        if offers.manage {
+            lines.push(Child::Button(tl!("Export certificate…").into(), PanelAction::ExportCertificate(Box::new(c.clone()))));
+        }
     }
     lines
 }
@@ -266,10 +296,10 @@ fn line_row<'a>(s: &SignatureInfo, child: &'a Child, action: &'a RefCell<Option<
 }
 
 /// The Signatures panel body.
-pub(crate) fn panel(ui: &mut egui::Ui, sigs: &[SignatureInfo], open: &mut OpenSet<String>) -> Option<PanelAction> {
+pub(crate) fn panel(ui: &mut egui::Ui, sigs: &[SignatureInfo], open: &mut OpenSet<String>, offers: Offers) -> Option<PanelAction> {
     let action = RefCell::new(None);
     Stack::new().show(ui, |ui, _| {
-        if Button::new(tl!("Validate all")).show(ui).clicked() {
+        if offers.validate && Button::new(tl!("Validate all")).show(ui).clicked() {
             *action.borrow_mut() = Some(PanelAction::Validate);
         }
         if sigs.is_empty() {
@@ -277,13 +307,13 @@ pub(crate) fn panel(ui: &mut egui::Ui, sigs: &[SignatureInfo], open: &mut OpenSe
             return;
         }
         let mut ordered: Vec<(&SignatureInfo, Vec<Child>)> =
-            sigs.iter().map(|s| (s, if open.is_open(&s.field) { children(s) } else { Vec::new() })).collect();
+            sigs.iter().map(|s| (s, if open.is_open(&s.field) { children(s, offers) } else { Vec::new() })).collect();
         ordered.sort_by_key(|(s, _)| (!s.signed, s.revision));
         let heads: Vec<SigRow> = ordered.iter().map(|(s, _)| SigRow::Head(s.field.clone())).collect();
         let fields: Vec<String> = ordered.iter().map(|(s, _)| s.field.clone()).collect();
         let mut entries = Vec::new();
         for (s, lines) in &ordered {
-            entries.push((SigRow::Head(s.field.clone()), 0, true));
+            entries.push((SigRow::Head(s.field.clone()), 0, !lines.is_empty()));
             if open.is_open(&s.field) {
                 entries.extend((0..lines.len()).map(|i| (SigRow::Line(s.field.clone(), i), 1, false)));
             }

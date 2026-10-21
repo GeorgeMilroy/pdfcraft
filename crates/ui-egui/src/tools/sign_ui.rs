@@ -12,6 +12,7 @@ use pdfcraft_engine::{SignOptions, SignatureInfo, SignatureStatus, StatusCaption
 use crate::FilePurpose;
 use crate::PdfCraftApp;
 use crate::canvas::{DocView, Snapshot, SnapshotKind};
+use crate::features::Feature;
 
 pub(crate) mod cert_viewer;
 pub(crate) mod dialog;
@@ -23,7 +24,7 @@ use dialog::detail_lines;
 use dialog::graphic_of;
 pub(crate) use dialog::{appearance_labels, status_captions};
 pub use panel::{CertViewer, PanelAction, certificate_pem};
-pub(crate) use panel::{banner, panel, status_tone};
+pub(crate) use panel::{Offers as PanelOffers, banner, panel, status_tone};
 
 /// A digital ID the app knows about (Acrobat: Digital ID files). The file stays where it is;
 /// its password is asked for at each signing.
@@ -301,13 +302,20 @@ fn entry_unusable(u: &sign::windows::Unusable) -> DigitalIdEntry {
 impl PdfCraftApp {
     /// Export certificate: write `c` as PEM into a chosen folder, named after its subject.
     pub(crate) fn export_certificate(&mut self, c: &Certificate) {
+        if !self.profile.allows_feature(Feature::DigitalSignatures) {
+            return;
+        }
         let name = format!("{}.cer", craft::docpath::names::safe_file_name(&c.display_name(), "attachment"));
         self.write_files(&[(name, std::sync::Arc::new(certificate_pem(c).into_bytes()))], "Export certificate");
     }
 
     /// Start signing: the rectangle (or field) is known; show Sign with a Digital ID, after a
-    /// dynamic form's preSign scripts for the field.
+    /// dynamic form's preSign scripts for the field. Every way into signing comes here, so a
+    /// profile without digital signatures stops it here.
     pub fn start_signing(&mut self, ctx: &egui::Context, page: usize, rect: Option<[f64; 4]>, field: Option<String>, certify: Option<u8>) {
+        if !self.profile.allows_feature(Feature::DigitalSignatures) {
+            return;
+        }
         // A repaired file that must be saved before it is signed says so now, before the signer
         // picks an ID, types a password and chooses where to save (#6759).
         if let Some((_, doc)) = self.active_ids()
@@ -659,6 +667,9 @@ impl PdfCraftApp {
 
     /// Trust a certificate (Signatures panel ▸ Add to trusted certificates), revalidating.
     pub fn trust_certificate(&mut self, cert: Certificate) {
+        if !self.profile.allows_feature(Feature::DigitalSignatures) {
+            return;
+        }
         let mut certs = self.session.trusted_certificates().to_vec();
         if !certs.iter().any(|c| c.raw == cert.raw) {
             certs.push(cert);
@@ -709,6 +720,10 @@ impl PdfCraftApp {
     /// Open saved revision `n` (1 = the oldest) of the active document as a new document.
     /// A repeat reuses the tab: every click used to open another identical one.
     pub fn open_revision(&mut self, n: usize) {
+        // A new document tab: an app feature.
+        if !self.profile.allows_feature(Feature::App) {
+            return;
+        }
         let Some((_, id)) = self.active_ids() else { return };
         let Some(doc) = self.session.get(id) else { return };
         // The revision's byte range, as `Session::open_revision` reads it. An unknown `n`
@@ -766,6 +781,9 @@ impl PdfCraftApp {
     /// Open the signed version of a signature as a new document (View signed version).
     /// A repeat reuses the tab: every click used to open another identical one.
     pub fn view_signed_version(&mut self, len: usize, revision: usize) {
+        if !self.profile.allows_feature(Feature::App) {
+            return;
+        }
         let Some((_, id)) = self.active_ids() else { return };
         let Some(doc) = self.session.get(id) else { return };
         let end = len.min(doc.bytes.len());
