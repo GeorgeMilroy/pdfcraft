@@ -53,6 +53,34 @@ pub(super) enum Notice {
     LockSignatures,
 }
 
+/// free-pdf-sdk: which of the notice bars' buttons the profile allows. A button for what the profile refuses is not
+/// drawn; the default profile allows them all.
+#[derive(Clone, Copy)]
+pub(super) struct NoticeOffers {
+    /// Reload (the file changed on disk): the profile may save.
+    pub reload: bool,
+    /// Signature panel.
+    pub signatures: bool,
+    /// JavaScript Console.
+    pub console: bool,
+    /// Security settings and Details, which open Document Properties.
+    pub properties: bool,
+    /// Unlock… (the permissions password).
+    pub unlock: bool,
+}
+
+impl NoticeOffers {
+    pub(super) fn of(profile: &crate::profile::UiProfile) -> Self {
+        Self {
+            reload: profile.allows_save(),
+            signatures: profile.shows_panel(crate::RightPanel::Signatures),
+            console: profile.allows_id("tools.js_console"),
+            properties: profile.allows_id("file.properties"),
+            unlock: profile.allows_feature(crate::features::Feature::Security),
+        }
+    }
+}
+
 /// One page notice bar with the icon `icon`.
 fn bar(_tone: Tone, icon: IconId, text: String) -> Bar<'static> {
     // Production paints every notice bar on the soft accent surface, whatever it warns of; the icon says which kind.
@@ -63,7 +91,7 @@ fn bar(_tone: Tone, icon: IconId, text: String) -> Bar<'static> {
 /// snapshot is, then pages cut at the renderer's limits, then the offer to lock a signature just
 /// placed, then the signature status bar, a form's scripts having been turned off, security,
 /// forms and warnings. None in full screen.
-#[allow(clippy::cognitive_complexity)]
+#[allow(clippy::cognitive_complexity, clippy::too_many_arguments)]
 pub(super) fn notices(
     view: &mut DocView,
     doc: &pdfcraft_engine::Document,
@@ -71,6 +99,7 @@ pub(super) fn notices(
     repaired: bool,
     lock_offer: bool,
     signed: Option<(&'static str, Tone, &str, String)>,
+    offers: NoticeOffers,
     ui: &mut egui::Ui,
 ) -> Option<Notice> {
     // Full screen shows the page and nothing else (#1459), so the notice bar above the pages waits
@@ -83,19 +112,20 @@ pub(super) fn notices(
     // The file changed on disk while this document has unsaved changes (#431): ask before
     // replacing it, ahead of every other notice.
     if view.disk_changed {
-        let out = bar(
+        let mut notice = bar(
             Tone::Info,
             IconId::new("rotate_cw"),
             tl!("This file changed on disk. Reload shows the new version and drops your unsaved changes; Save replaces it with this version.")
                 .to_string(),
-        )
-        .action(NoticeAction::new(tl!("Reload").to_string()).default_action())
-        .dismiss()
-        .show(ui);
+        );
+        if offers.reload {
+            notice = notice.action(NoticeAction::new(tl!("Reload").to_string()).default_action());
+        }
+        let out = notice.dismiss().show(ui);
         if out.dismissed {
             view.disk_changed = false;
         }
-        return (out.action == Some(0)).then_some(Notice::Reload);
+        return (offers.reload && out.action == Some(0)).then_some(Notice::Reload);
     }
     // A historical snapshot (View signed version / View revision): what it is, above the
     // signature and security bars, so the tab is never mistaken for the live document.
@@ -138,10 +168,12 @@ pub(super) fn notices(
         }
     }
     if let Some((icon, tone, template, arg)) = signed {
-        let out = bar(tone, IconId::new(icon), crate::i18n::fmt(tl!(template), &[("by", &arg)]))
-            .action(NoticeAction::new(tl!("Signature panel").to_string()))
-            .show(ui);
-        return (out.action == Some(0)).then_some(Notice::Signatures);
+        let mut notice = bar(tone, IconId::new(icon), crate::i18n::fmt(tl!(template), &[("by", &arg)]));
+        if offers.signatures {
+            notice = notice.action(NoticeAction::new(tl!("Signature panel").to_string()));
+        }
+        let out = notice.show(ui);
+        return (offers.signatures && out.action == Some(0)).then_some(Notice::Signatures);
     }
     if view.notice_dismissed {
         return None;
@@ -221,7 +253,7 @@ pub(super) fn notices(
     let mut notice = bar(tone, icon, text).dismiss();
     // Production lays the buttons out right to left, so the bar reads, left to right: Details, Don't show again,
     // Unlock, Security settings, JavaScript Console, then the field highlights next to the dismiss control.
-    if repaired && !secured && info.fields.is_empty() {
+    if repaired && !secured && info.fields.is_empty() && offers.properties {
         notice = notice.action(NoticeAction::new(tl!("Details").to_string()));
         results.push(Some(Notice::Repairs));
     }
@@ -230,15 +262,15 @@ pub(super) fn notices(
         notice = notice.action(NoticeAction::new(tl!("Don't show again").to_string()));
         results.push(Some(Notice::HideSecured));
     }
-    if secured && doc.can_unlock() {
+    if secured && doc.can_unlock() && offers.unlock {
         notice = notice.action(NoticeAction::new(tl!("Unlock…").to_string()).default_action());
         results.push(Some(Notice::Unlock));
     }
-    if secured {
+    if secured && offers.properties {
         notice = notice.action(NoticeAction::new(tl!("Security settings").to_string()));
         results.push(Some(Notice::Security));
     }
-    if scripts_off {
+    if scripts_off && offers.console {
         notice = notice.action(NoticeAction::new(tl!("JavaScript Console").to_string()));
         results.push(Some(Notice::Console));
     }

@@ -322,6 +322,32 @@ fn toggle_edit(f: &FormField, wi: usize) -> Option<Edit> {
     Some(Edit::SetFieldValue { name: f.name.clone(), value })
 }
 
+/// free-pdf-sdk: what the profile lets the pointer do with fields. A field it refuses is inert: it shows its value and
+/// takes no click, focus or hover, as if it were printed on the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FieldOffers {
+    /// Filling in fields (the formFill feature).
+    pub fill: bool,
+    /// Signing an empty signature field (the digitalSignatures feature).
+    pub sign: bool,
+}
+
+impl FieldOffers {
+    pub(crate) fn of(profile: &crate::profile::UiProfile) -> Self {
+        use crate::features::Feature;
+        Self { fill: profile.allows_feature(Feature::FormFill), sign: profile.allows_feature(Feature::DigitalSignatures) }
+    }
+
+    /// Whether the profile offers `f` to the pointer. Push buttons stay: each of their actions is gated where it runs.
+    pub(crate) fn offers(self, f: &FormField) -> bool {
+        match f.kind {
+            FormFieldKind::PushButton => true,
+            FormFieldKind::Signature => self.sign,
+            _ => self.fill,
+        }
+    }
+}
+
 /// Whether `w`, a widget of `f`, takes a press: fillable, a push button with an action (a click
 /// or mouse-down one), or an
 /// empty signature field (signed by clicking it, Use a certificate). A radio button of a group can
@@ -370,13 +396,16 @@ pub(crate) fn hover_moved(session: &mut PageSession, now: Option<WidgetRef>) {
 /// would earn, its tooltip (`/TU`, the name the user interface identifies the field by, ISO 32000-2 Table 226, as
 /// Acrobat shows it on hover, #3854) and, when it can be filled, a focus stop. The stops come first in the document's
 /// tab order (each page's `/Tabs`), so the framework's Tab and Shift+Tab follow it. Over the page's text too: a check
-/// box drawn with a glyph, or set on printed text, is a button, not text to select.
+/// box drawn with a glyph, or set on printed text, is a button, not text to select. free-pdf-sdk: a field the profile
+/// refuses (`offers`) has no part.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn field_parts(
     session: &PageSession,
     info: &DocInfo,
     doc: &pdfcraft_engine::Document,
     page: usize,
     can_fill: bool,
+    offers: FieldOffers,
     badge_tips: bool,
     geo: PageGeometry<'_>,
 ) -> Vec<PagePart> {
@@ -386,7 +415,7 @@ pub(crate) fn field_parts(
     let tabbed = tab_order(form, info);
     let in_order: HashSet<(usize, usize)> = tabbed.iter().copied().collect();
     let part = |fi: usize, wi: usize| -> Option<PagePart> {
-        let f = form.get(fi)?;
+        let f = form.get(fi).filter(|f| offers.offers(f))?;
         let w = f.widgets.get(wi)?;
         if w.page != Some(page) || !doc.shown_by_scripts(&f.name).unwrap_or(!w.hidden) {
             return None;

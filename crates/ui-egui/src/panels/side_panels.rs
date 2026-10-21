@@ -648,7 +648,7 @@ pub fn dock(app: &mut PdfCraftApp, ui: &mut Ui) {
     // hides it (`hotbar_hidden`), and so does the expanded All tools view, which takes the pages' place.
     let shown = |panel: &PanelId| match panel {
         PanelId::Document => true,
-        PanelId::Toolbar => toolbar,
+        PanelId::Toolbar => toolbar && shown_by_profile(panel),
         _ if bare => false,
         PanelId::Tools => !read && !expanded && shown_by_profile(panel),
         _ => active && !expanded && listed(panel) && shown_by_profile(panel) && (rail || open == Some(*panel)),
@@ -876,10 +876,11 @@ pub fn command(app: &mut PdfCraftApp, reset: bool, params: &Value) -> Result<Val
 }
 
 /// free-pdf-sdk: whether the profile shows `panel`: a side panel by its name (`panel:<name>`), the Tools panel unless
-/// it hides it (`ui:tools_panel`).
+/// it hides it (`ui:tools_panel`), the floating tool bar unless it hides that (`ui:quick_bar`).
 fn profile_shows(app: &PdfCraftApp, panel: PanelId) -> bool {
     match panel {
         PanelId::Tools => app.profile.shows_part(crate::profile::parts::TOOLS_PANEL),
+        PanelId::Toolbar => app.profile.shows_part(crate::profile::parts::QUICK_BAR),
         panel => panel.side().is_none_or(|side| app.profile.shows_panel(side)),
     }
 }

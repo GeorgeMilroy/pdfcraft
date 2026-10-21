@@ -1307,8 +1307,12 @@ impl crate::PdfCraftApp {
         }
     }
 
-    /// Copy Image: image `index` on `page`, at its own resolution, to the clipboard.
+    /// Copy Image: image `index` on `page`, at its own resolution, to the clipboard. free-pdf-sdk: not when the profile
+    /// refuses copying.
     pub fn copy_page_image(&mut self, page: usize, index: usize) -> bool {
+        if !self.profile.allows_id("edit.copy") {
+            return false;
+        }
         // PLAN: a newer copy wins over a whole-document copy still reading its pages; `text_copies` has no
         // cancel, so its drain (pdf-shell-w17, pdf-hub-w1) drops a finished copy older than this write.
         let Some((_, id)) = self.active_ids() else { return false };

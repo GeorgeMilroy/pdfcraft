@@ -462,6 +462,59 @@ enum SelectionAction {
     Copy,
 }
 
+impl SelectionAction {
+    /// free-pdf-sdk: the command whose availability in the profile shows the action.
+    fn command(self) -> &'static str {
+        match self {
+            Self::Note => comments::CommentTool::Note.command(),
+            Self::Markup(tool) => tool.command(),
+            Self::Replace => comments::CommentTool::ReplaceText.command(),
+            Self::Copy => "edit.copy",
+        }
+    }
+}
+
+/// free-pdf-sdk: the selection bar's actions the profile allows (by command id). The default profile allows them all.
+#[derive(Clone, Copy)]
+pub(super) struct SelectionOffers {
+    note: bool,
+    highlight: bool,
+    underline: bool,
+    strike_out: bool,
+    replace: bool,
+    copy: bool,
+}
+
+impl SelectionOffers {
+    pub(super) fn of(profile: &crate::profile::UiProfile) -> Self {
+        let allows = |action: SelectionAction| profile.allows_id(action.command());
+        Self {
+            note: allows(SelectionAction::Note),
+            highlight: allows(SelectionAction::Markup(comments::CommentTool::Highlight)),
+            underline: allows(SelectionAction::Markup(comments::CommentTool::Underline)),
+            strike_out: allows(SelectionAction::Markup(comments::CommentTool::StrikeOut)),
+            replace: allows(SelectionAction::Replace),
+            copy: allows(SelectionAction::Copy),
+        }
+    }
+
+    fn offers(self, action: SelectionAction) -> bool {
+        match action {
+            SelectionAction::Note => self.note,
+            SelectionAction::Markup(comments::CommentTool::Highlight) => self.highlight,
+            SelectionAction::Markup(comments::CommentTool::Underline) => self.underline,
+            SelectionAction::Markup(comments::CommentTool::StrikeOut) => self.strike_out,
+            SelectionAction::Markup(_) => false,
+            SelectionAction::Replace => self.replace,
+            SelectionAction::Copy => self.copy,
+        }
+    }
+
+    fn any(self) -> bool {
+        self.note || self.highlight || self.underline || self.strike_out || self.replace || self.copy
+    }
+}
+
 /// Edits that each add a page's part of something marked on a text selection, as one undo step:
 /// the edit itself for one page, a batch named like it for several. For edits whose label has no
 /// hole (adding a comment), so the batch's name is a wording the catalogues translate.
@@ -499,7 +552,8 @@ pub(super) fn bar_anchor(selection: &TextSelection, texts: &dyn PageTexts) -> Op
 
 /// Actions on an existing text selection, next to the selected words. Returns whether Copy was chosen; the caller
 /// copies once the session borrow ends. It works on the page session, as the page body does, and takes the view's
-/// `rotation` for where the words are shown.
+/// `rotation` for where the words are shown. free-pdf-sdk: only the actions in `offers` show, and with none the bar
+/// doesn't.
 // PLAN: pdf-canvas-w8's body calls `selection_bar(ui, body, session, info, prefs, may_mark, can_copy)`; `rotation`
 // (`cx.rotation`) goes after `info`.
 #[allow(clippy::too_many_arguments)]
@@ -512,9 +566,13 @@ pub(super) fn selection_bar(
     prefs: &comments::CommentPrefs,
     can_comment: bool,
     can_copy: bool,
+    offers: SelectionOffers,
 ) -> bool {
     // An inline note draft may stay open after focus returns to the page.
     if body.pass.is_some_and(|p| p.press.phase.button_down()) || ui.ctx().text_edit_focused() || session.comments.composer.is_some() {
+        return false;
+    }
+    if !offers.any() {
         return false;
     }
     let Some(selection) = session.text.selection else {
@@ -550,13 +608,16 @@ pub(super) fn selection_bar(
             (comments::CommentTool::StrikeOut.icon(), tl!("Strikethrough"), SelectionAction::Markup(comments::CommentTool::StrikeOut)),
             (comments::CommentTool::ReplaceText.icon(), tl!("Replace text"), SelectionAction::Replace),
         ] {
+            if !offers.offers(action) {
+                continue;
+            }
             let one_page_only = matches!(action, SelectionAction::Note | SelectionAction::Replace);
             let enabled = can_comment && !(across_pages && one_page_only);
             if IconButton::new(IconId::new(icon)).label(label).enabled(enabled).show(ui).clicked() {
                 chosen = Some(action);
             }
         }
-        if IconButton::new(IconId::new("copy")).label(tl!("Copy")).enabled(can_copy).show(ui).clicked() {
+        if offers.copy && IconButton::new(IconId::new("copy")).label(tl!("Copy")).enabled(can_copy).show(ui).clicked() {
             chosen = Some(SelectionAction::Copy);
         }
     });

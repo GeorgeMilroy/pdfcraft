@@ -113,6 +113,8 @@ pub(crate) struct PageToolCx<'a> {
     pub(crate) by_line: &'a str,
     /// The custom stamp chosen, and the line filled in for it (#1741).
     pub(crate) custom_stamp: Option<(&'a CustomStamp, Option<&'a str>)>,
+    /// free-pdf-sdk: the profile offers Column select (`edit.column_select`), which Alt-drag under Select is too.
+    pub(crate) column_offered: bool,
 }
 
 impl<'a> PageToolCx<'a> {
@@ -248,7 +250,7 @@ fn select_tool<'a>(
     xforms: &'a [(usize, PageXform)],
     dragged: &'a mut bool,
 ) -> PageSelectTool<'a> {
-    PageSelectTool::new(cx.pages, texts, text, cx.info, picks, xforms, cx.doc.edit_generation(), dragged)
+    PageSelectTool::new(cx.pages, texts, text, cx.info, picks, xforms, cx.doc.edit_generation(), dragged).alt_column(cx.column_offered)
 }
 
 /// The Insert text tool's snap on `page`, the page the comments tool works on: the caret's tip and side in the page's

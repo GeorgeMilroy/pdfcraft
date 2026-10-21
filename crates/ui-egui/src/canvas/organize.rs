@@ -20,6 +20,55 @@ pub(super) struct GridCx<'a> {
     pub session: &'a pdfcraft_engine::Session,
     pub zoom: &'a mut f64,
     pub invert_middle: bool,
+    /// free-pdf-sdk: what the profile lets the grid offer.
+    pub offers: GridOffers,
+}
+
+/// free-pdf-sdk: what Organize offers under the profile. What it refuses is not drawn, and the grid's keys and
+/// gestures for it do nothing; the default profile offers everything.
+#[derive(Clone, Copy)]
+pub(super) struct GridOffers {
+    /// The Pages feature: moving pages by drag, keys or the bar's arrows.
+    pub pages: bool,
+    pub save: bool,
+    pub rotate: bool,
+    pub rotate_ccw: bool,
+    pub delete: bool,
+    pub duplicate: bool,
+    pub insert: bool,
+    pub extract: bool,
+    pub split: bool,
+    pub replace: bool,
+    pub cut: bool,
+    pub copy: bool,
+    pub paste: bool,
+}
+
+impl GridOffers {
+    pub(super) fn of(profile: &crate::profile::UiProfile) -> Self {
+        let pages = profile.allows_feature(crate::features::Feature::Pages);
+        let page = |id: &str| pages && profile.allows_id(id);
+        Self {
+            pages,
+            save: profile.allows_save(),
+            rotate: page("page.rotate"),
+            rotate_ccw: page("page.rotate_ccw"),
+            delete: page("page.delete"),
+            duplicate: page("page.duplicate"),
+            insert: page("page.insert"),
+            extract: profile.allows_id("page.extract"),
+            split: profile.allows_id("page.split"),
+            replace: page("page.replace"),
+            cut: page("page.cut"),
+            copy: page("page.copy"),
+            paste: page("page.paste"),
+        }
+    }
+
+    /// Whether the page menu has a row to show.
+    fn menu(self) -> bool {
+        self.extract || self.split || self.replace || self.cut || self.copy || self.paste
+    }
 }
 
 /// The tile actions in the order `ThumbnailEvent::Action::action` indexes them.
@@ -122,25 +171,28 @@ fn commit_reorder(view: &mut DocView, mut pages: Vec<usize>, to: usize, copy: bo
     view.selected = Selection::new((to..to + count).collect(), Some(to), Some(to));
 }
 
-/// The page menu's rows: Extract, Split, Replace, a rule, Cut, Copy, Paste after.
-fn page_menu(ui: &mut egui::Ui, view: &mut DocView, editable: bool) {
-    if MenuItem::new(tl!("Extract pages")).show(ui).ran {
+/// The page menu's rows: Extract, Split, Replace, a rule, Cut, Copy, Paste after. free-pdf-sdk: only the rows the
+/// profile offers, with the rule only between two groups that both show.
+fn page_menu(ui: &mut egui::Ui, view: &mut DocView, editable: bool, offers: GridOffers) {
+    if offers.extract && MenuItem::new(tl!("Extract pages")).show(ui).ran {
         view.pending_action = Some(ViewAction::Extract);
     }
-    if MenuItem::new(tl!("Split document…")).show(ui).ran {
+    if offers.split && MenuItem::new(tl!("Split document…")).show(ui).ran {
         view.pending_action = Some(ViewAction::SplitBeforeSelected);
     }
-    if MenuItem::new(tl!("Replace pages…")).enabled(editable).show(ui).ran {
+    if offers.replace && MenuItem::new(tl!("Replace pages…")).enabled(editable).show(ui).ran {
         view.pending_action = Some(ViewAction::ReplacePages);
     }
-    Divider::horizontal().show(ui);
-    if MenuItem::new(tl!("Cut")).enabled(editable).show(ui).ran {
+    if (offers.extract || offers.split || offers.replace) && (offers.cut || offers.copy || offers.paste) {
+        Divider::horizontal().show(ui);
+    }
+    if offers.cut && MenuItem::new(tl!("Cut")).enabled(editable).show(ui).ran {
         view.pending_action = Some(ViewAction::CopyPages { cut: true });
     }
-    if MenuItem::new(tl!("Copy")).show(ui).ran {
+    if offers.copy && MenuItem::new(tl!("Copy")).show(ui).ran {
         view.pending_action = Some(ViewAction::CopyPages { cut: false });
     }
-    if MenuItem::new(tl!("Paste after")).enabled(editable).show(ui).ran {
+    if offers.paste && MenuItem::new(tl!("Paste after")).enabled(editable).show(ui).ran {
         view.pending_action = Some(ViewAction::PastePages);
     }
 }
@@ -149,6 +201,7 @@ fn page_menu(ui: &mut egui::Ui, view: &mut DocView, editable: bool) {
 /// ⌘-click toggles, ⇧-click extends; double-click opens the page.
 pub(super) fn organize_grid(view: &mut DocView, doc: &pdfcraft_engine::Document, cx: &mut GridCx<'_>) {
     let info = &doc.info;
+    let offers = cx.offers;
     let editable = doc.allows_assembly();
     let dirty = doc.dirty;
     let n = info.pages.len();
@@ -167,14 +220,22 @@ pub(super) fn organize_grid(view: &mut DocView, doc: &pdfcraft_engine::Document,
             // What the grid shows is what is saved.
             // PLAN: assumed `Props::tooltip(impl Into<Tooltip>)` and `TooltipSpec -> Tooltip`.
             let hint = craft::ui::contract::TooltipSpec::new(tl!("Save these pages as one PDF")).disabled_text(tl!("No changes to save"));
-            save |= Button::new(tl!("Save pages")).variant(Variant::PRIMARY).enabled(dirty).tooltip(hint).show(ui).clicked();
+            // free-pdf-sdk: not when the profile refuses saving.
+            save |= offers.save && Button::new(tl!("Save pages")).variant(Variant::PRIMARY).enabled(dirty).tooltip(hint).show(ui).clicked();
             close |= Button::new(tl!("Close")).variant(Variant::GHOST).icon(IconId::new("close")).show(ui).clicked();
         })
         .show(cx.ui, |ui, _| {
             Text::new(label.clone()).show(ui);
+            // free-pdf-sdk: moving pages is the Pages feature.
+            if !offers.pages {
+                return;
+            }
             earlier = IconButton::new(IconId::new("chevron_left")).label(tl!("Move earlier")).enabled(editable && first > 0).show(ui).clicked();
             later = IconButton::new(IconId::new("chevron_right")).label(tl!("Move later")).enabled(editable && last + 1 < n).show(ui).clicked();
         });
+    // free-pdf-sdk: from here the grid edits pages only with the Pages feature (no drag, stacking keys, Delete, file
+    // drops, band actions or insert gaps without it).
+    let editable = editable && offers.pages;
     if earlier {
         view.session.pending_edit = Some(Edit::MovePages { pages: targets.clone(), to: first - 1 });
     }
@@ -189,14 +250,21 @@ pub(super) fn organize_grid(view: &mut DocView, doc: &pdfcraft_engine::Document,
     }
 
     let pages = super::pictures::DocPages::new(cx.session, view.id);
-    let actions = [
-        (IconId::new("rotate_ccw"), CommandRef::new("page.rotate_ccw")),
-        (IconId::new("rotate_cw"), CommandRef::new("page.rotate")),
-        (IconId::new("trash-2"), CommandRef::new("page.delete")),
-    ];
+    // free-pdf-sdk: only the band actions the profile offers; `kinds` maps each shown action back to ROTATE_CCW,
+    // ROTATE_CW or DELETE.
+    let (kinds, actions): (Vec<usize>, Vec<(IconId, CommandRef)>) = [
+        (ROTATE_CCW, offers.rotate_ccw, (IconId::new("rotate_ccw"), CommandRef::new("page.rotate_ccw"))),
+        (ROTATE_CW, offers.rotate, (IconId::new("rotate_cw"), CommandRef::new("page.rotate"))),
+        (DELETE, offers.delete, (IconId::new("trash-2"), CommandRef::new("page.delete"))),
+    ]
+    .into_iter()
+    .filter(|(_, offered, _)| *offered)
+    .map(|(kind, _, action)| (kind, action))
+    .unzip();
+    let kind_of = |action: usize| kinds.get(action).copied();
     // Each action names the page it acts on, so a screen reader can tell one tile's buttons from the next.
     let action_label = |action: usize, page: usize| {
-        let template = match action {
+        let template = match kind_of(action).unwrap_or(DELETE) {
             ROTATE_CCW => tl!("Rotate page {label} counterclockwise"),
             ROTATE_CW => tl!("Rotate page {label} clockwise"),
             _ => tl!("Delete page {label}"),
@@ -223,18 +291,21 @@ pub(super) fn organize_grid(view: &mut DocView, doc: &pdfcraft_engine::Document,
     // own selection stays empty until a click changes it.
     let seeded = view.selected.items.is_empty() && current < n;
     let mut shown = if seeded { Selection::new(vec![current], Some(current), Some(current)) } else { view.selected.clone() };
-    let out = PageThumbnails::new(tl!("Pages"), &pages, &mut shown, current, DataColor::new(egui::Color32::WHITE))
+    let mut grid = PageThumbnails::new(tl!("Pages"), &pages, &mut shown, current, DataColor::new(egui::Color32::WHITE))
         .id(id)
         .arrangement(ThumbnailArrangement::Organize)
         .editable(editable)
         .size(&mut *cx.zoom)
         .actions(&actions)
         .action_label(&action_label)
-        .insert_label(&insert_label)
         .middle_button(middle)
         .invert_middle(cx.invert_middle)
-        .reveal(reveal)
-        .show(cx.ui);
+        .reveal(reveal);
+    // free-pdf-sdk: the insert gaps show only with a name, so a profile without Insert gets none.
+    if offers.insert {
+        grid = grid.insert_label(&insert_label);
+    }
+    let out = grid.show(cx.ui);
     if !seeded || shown.items != [current] {
         view.selected = shown;
     }
@@ -249,23 +320,24 @@ pub(super) fn organize_grid(view: &mut DocView, doc: &pdfcraft_engine::Document,
             ThumbnailEvent::Go(page) => view.go_to_page(page),
             // A drag ends as a commit, a keyboard move as a set; proposals during the drag move nothing.
             ThumbnailEvent::Reorder(edit) if matches!(edit.phase(), Some(GesturePhase::Commit) | None) => {
-                if let Some(mv) = edit.value() {
+                // free-pdf-sdk: a copy drag duplicates pages, which the profile may refuse.
+                if let Some(mv) = edit.value().filter(|mv| !mv.copy || offers.duplicate) {
                     commit_reorder(view, mv.keys.clone(), mv.to, mv.copy);
                 }
             }
-            ThumbnailEvent::Delete(pages) => view.session.pending_edit = Some(Edit::DeletePages { pages }),
+            ThumbnailEvent::Delete(pages) if offers.delete => view.session.pending_edit = Some(Edit::DeletePages { pages }),
             ThumbnailEvent::Activate(page) => {
                 view.organize = false;
                 view.go_to_page(page);
             }
-            ThumbnailEvent::ContextMenu(request) => opened = Some(request.at),
-            ThumbnailEvent::Insert(at) => view.pending_action = Some(ViewAction::InsertFromFileAt(at)),
+            ThumbnailEvent::ContextMenu(request) if offers.menu() => opened = Some(request.at),
+            ThumbnailEvent::Insert(at) if offers.insert => view.pending_action = Some(ViewAction::InsertFromFileAt(at)),
             ThumbnailEvent::FilesDropped { insert, files, .. } => {
                 view.grid_gap = Some(insert);
                 view.dropped_files = Some((insert, files));
             }
             ThumbnailEvent::Action { page, action, .. } => {
-                view.session.pending_edit = match action {
+                view.session.pending_edit = match kind_of(action).unwrap_or(usize::MAX) {
                     ROTATE_CCW => Some(Edit::RotatePages { pages: vec![page], degrees: -90 }),
                     ROTATE_CW => Some(Edit::RotatePages { pages: vec![page], degrees: 90 }),
                     DELETE => Some(Edit::DeletePages { pages: vec![page] }),
@@ -283,7 +355,7 @@ pub(super) fn organize_grid(view: &mut DocView, doc: &pdfcraft_engine::Document,
         Menu::context(tl!("Page"), &out.response)
             .anchor(Anchor::Point(at))
             .open(Bind::bound(&mut open))
-            .show(cx.ui, |ui, _| page_menu(ui, view, editable));
+            .show(cx.ui, |ui, _| page_menu(ui, view, editable, offers));
         if !open {
             cx.ui.data_mut(|d| d.insert_temp::<Option<Pos2>>(menu_id, None));
         }

@@ -1,6 +1,6 @@
 //! The Select tool on the page view: the framework's text selection, and the pick of a picture under a click.
 
-use craft::behavior::{CancelReason, Cursor};
+use craft::behavior::{CancelReason, Cursor, CursorIcon};
 use craft::pages::ui::{PageTexts, PlacedPage, TextSelectState, TextSelectTool, TextSelection};
 use craft::ui::canvas::{CanvasTool, ToolAction, ToolContext, ToolKey, ToolPath, ToolPointer};
 use craft::ui::primitives::Draw;
@@ -45,6 +45,9 @@ impl<'a> PickSlots<'a> {
 /// tool.
 pub(crate) struct PageSelectTool<'a> {
     text: TextSelectTool<'a>,
+    /// free-pdf-sdk: the pages and their text, for the pointer over text when Alt does not select a column.
+    pages: &'a [PlacedPage],
+    texts: &'a dyn PageTexts,
     info: &'a DocInfo,
     picks: PickSlots<'a>,
     xforms: &'a [(usize, PageXform)],
@@ -56,6 +59,8 @@ pub(crate) struct PageSelectTool<'a> {
     /// single-glyph press anchor on release, as production's text selection did.
     dragged: &'a mut bool,
     column: bool,
+    /// free-pdf-sdk: Alt-drag selects a column; off when the profile refuses Column select.
+    alt_column: bool,
 }
 
 impl<'a> PageSelectTool<'a> {
@@ -74,7 +79,34 @@ impl<'a> PageSelectTool<'a> {
         generation: u64,
         dragged: &'a mut bool,
     ) -> Self {
-        Self { text: TextSelectTool::new(pages, texts, text), info, picks, xforms, generation, cap_clicks: false, dragged, column: false }
+        Self {
+            text: TextSelectTool::new(pages, texts, text),
+            pages,
+            texts,
+            info,
+            picks,
+            xforms,
+            generation,
+            cap_clicks: false,
+            dragged,
+            column: false,
+            alt_column: true,
+        }
+    }
+
+    /// free-pdf-sdk: whether Alt-drag selects a column, as it does by default.
+    pub(crate) fn alt_column(mut self, on: bool) -> Self {
+        self.alt_column = on;
+        self
+    }
+
+    /// free-pdf-sdk: `pointer` as the text selection reads it: without Alt when Alt doesn't select a column.
+    fn seen(&self, pointer: &ToolPointer) -> ToolPointer {
+        let mut pointer = *pointer;
+        if !self.alt_column {
+            pointer.mods.alt = false;
+        }
+        pointer
     }
 
     /// The Column Select tool is active.
@@ -106,6 +138,18 @@ impl<'a> PageSelectTool<'a> {
 
 impl CanvasTool for PageSelectTool<'_> {
     fn cursor(&self, cx: &ToolContext<'_>) -> Cursor {
+        // free-pdf-sdk: without column select, Alt keeps the pointer the text selection shows without it (its
+        // crosshair is column select's).
+        if !self.alt_column && !self.column && cx.mods.alt {
+            let over_glyph = cx.pointer.is_some_and(|pointer| {
+                let at = pointer.pos;
+                self.pages
+                    .iter()
+                    .find(|placed| placed.rect.contains(at) && at.y >= placed.rect.min.y + placed.band.0 && at.y <= placed.rect.min.y + placed.band.1)
+                    .is_some_and(|placed| self.texts.page(placed.page).is_some_and(|text| text.glyph_box_at(placed.to_page(at)).is_some()))
+            });
+            return Cursor::System(if over_glyph { CursorIcon::Text } else { CursorIcon::Default });
+        }
         self.text.cursor(cx)
     }
 
@@ -115,6 +159,7 @@ impl CanvasTool for PageSelectTool<'_> {
         *self.picks.dismissed = None;
         *self.dragged = false;
         let capped = if self.cap_clicks && pointer.clicks > 2 { pointer.clicks(1) } else { *pointer };
+        let capped = self.seen(&capped);
         let action = self.text.press(&capped, cx);
         self.pick(&capped);
         if action == ToolAction::Done && self.picks.pending.is_some() { ToolAction::Claimed } else { action }
@@ -123,11 +168,13 @@ impl CanvasTool for PageSelectTool<'_> {
     fn drag(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
         *self.dragged = true;
         self.picks.let_go();
-        self.text.drag(pointer, cx);
+        let pointer = self.seen(pointer);
+        self.text.drag(&pointer, cx);
     }
 
     fn release(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
         let clicks = if self.cap_clicks && pointer.clicks > 2 { 1 } else { pointer.clicks };
+        let pointer = &self.seen(pointer);
         self.text.release(pointer, cx);
         if !*self.dragged && clicks < 2 && !pointer.mods.shift {
             self.text.key(&ToolKey::Cancel, cx);

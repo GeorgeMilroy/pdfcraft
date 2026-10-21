@@ -159,7 +159,8 @@ fn slots_with(app: &PdfCraftApp, user: &[String]) -> Vec<ToolSlot<String>> {
         let id = SLOT_COMMENT + g as SlotId;
         slots.push(if g + 1 == groups { ToolSlot::ending_group(id, tools) } else { ToolSlot::new(id, tools) });
     }
-    if app.mode == Mode::Edit || app.quick_tool == QuickTool::EditText {
+    // free-pdf-sdk: unless the profile refuses Edit text & images.
+    if (app.mode == Mode::Edit || app.quick_tool == QuickTool::EditText) && app.profile.allows_id(TOOL_EDIT_TEXT) {
         slots.push(ToolSlot::new(SLOT_EDIT_TEXT, vec![rail_tool(TOOL_EDIT_TEXT)]));
     }
     let fill: Vec<_> = allowed_fill_tools(app).map(|tool| rail_tool(tool.command())).collect();

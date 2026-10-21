@@ -38,6 +38,123 @@ pub(crate) enum PageMenuAction {
     FlattenComments,
 }
 
+impl PageMenuAction {
+    /// free-pdf-sdk: the command whose profile check this entry takes; `None` for turning the view, which is always
+    /// offered. Export this PDF opens the Export tool group, checked in [`PageMenuOffers::of`].
+    pub(crate) fn command(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::RotateCCW | Self::RotateCW | Self::ExportPdf => return None,
+            Self::Print => "print.dialog",
+            Self::SelectTool => "view.select_tool",
+            Self::HandTool => "view.hand_tool",
+            Self::MarqueeZoom => "view.marquee_zoom",
+            Self::Copy => "edit.copy",
+            Self::Paste(..) | Self::AddImage => "edit.image",
+            Self::PasteComments(..) => "comment.paste",
+            Self::AddComment(..) => "comment.note",
+            Self::FlattenComments => "comment.flatten",
+            Self::AddBookmark => "bookmark.add",
+            Self::TakeSnapshot => "edit.snapshot",
+            Self::EditPdf => "edit.edit_text",
+            Self::AddText => "edit.text",
+            Self::DeletePage(_) => "page.delete",
+            Self::Find => "edit.find",
+            Self::DocProperties => "file.properties",
+        })
+    }
+
+    /// The entry's place in [`PageMenuOffers`].
+    const fn bit(&self) -> u32 {
+        1 << match self {
+            Self::RotateCCW => 0,
+            Self::RotateCW => 1,
+            Self::Print => 2,
+            Self::SelectTool => 3,
+            Self::HandTool => 4,
+            Self::MarqueeZoom => 5,
+            Self::Copy => 6,
+            Self::Paste(..) => 7,
+            Self::AddComment(..) => 8,
+            Self::AddBookmark => 9,
+            Self::TakeSnapshot => 10,
+            Self::EditPdf => 11,
+            Self::AddText => 12,
+            Self::AddImage => 13,
+            Self::DeletePage(_) => 14,
+            Self::ExportPdf => 15,
+            Self::Find => 16,
+            Self::DocProperties => 17,
+            Self::FlattenComments => 18,
+            Self::PasteComments(..) => 19,
+        }
+    }
+}
+
+/// free-pdf-sdk: the page menu entries the profile ([`crate::profile::UiProfile`]) offers: the others are not drawn,
+/// and do nothing if chosen anyway.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PageMenuOffers(u32);
+
+impl PageMenuOffers {
+    pub(crate) fn of(profile: &crate::profile::UiProfile) -> Self {
+        use PageMenuAction as A;
+        let all = [
+            A::RotateCCW,
+            A::RotateCW,
+            A::Print,
+            A::SelectTool,
+            A::HandTool,
+            A::MarqueeZoom,
+            A::Copy,
+            A::Paste(0, [0.0, 0.0]),
+            A::PasteComments(0, [0.0, 0.0]),
+            A::AddComment(0, [0.0, 0.0]),
+            A::AddBookmark,
+            A::TakeSnapshot,
+            A::EditPdf,
+            A::AddText,
+            A::AddImage,
+            A::DeletePage(0),
+            A::ExportPdf,
+            A::Find,
+            A::DocProperties,
+            A::FlattenComments,
+        ];
+        let export = !profile.hides_group("export") && profile.allows_feature(crate::features::Feature::Export);
+        Self(all.iter().filter(|a| a.command().map_or(**a != A::ExportPdf || export, |id| profile.allows_id(id))).fold(0, |bits, a| bits | a.bit()))
+    }
+
+    pub(crate) fn offers(self, action: &PageMenuAction) -> bool {
+        self.0 & action.bit() != 0
+    }
+}
+
+/// free-pdf-sdk: what the profile lets the page's menus offer; what it refuses is not drawn.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct MenuOffers {
+    /// The default rows.
+    pub page: PageMenuOffers,
+    /// Copy Image over a picture (`edit.copy`).
+    pub copy: bool,
+    /// The link menu (`edit.link`), and its Remove all links (`edit.remove_links`).
+    pub link: bool,
+    pub remove_links: bool,
+    /// The field menu's Properties… (`form.field.properties`).
+    pub field_props: bool,
+}
+
+impl MenuOffers {
+    pub(crate) fn of(profile: &crate::profile::UiProfile) -> Self {
+        Self {
+            page: PageMenuOffers::of(profile),
+            copy: profile.allows_id("edit.copy"),
+            link: profile.allows_id("edit.link"),
+            remove_links: profile.allows_id("edit.remove_links"),
+            field_props: profile.allows_id("form.field.properties"),
+        }
+    }
+}
+
 pub(crate) struct PageMenuPerms {
     pub can_modify: bool,
     pub can_assemble: bool,
@@ -107,6 +224,30 @@ pub(crate) struct PageMenuCx<'a> {
     /// The jobs and wake the picture search runs on.
     pub jobs: &'a std::sync::Arc<dyn craft::host::Jobs>,
     pub wake: &'a craft::host::Wake,
+    /// free-pdf-sdk: what the profile lets the menus offer.
+    pub offers: MenuOffers,
+}
+
+/// free-pdf-sdk: `rows` with only the entries `offered`; a group left empty drops its separator.
+fn offered_rows(rows: Vec<PageMenuRow>, offered: PageMenuOffers) -> Vec<PageMenuRow> {
+    let mut out: Vec<PageMenuRow> = Vec::new();
+    for row in rows {
+        let row = match row {
+            PageMenuRow::Icons(icons) => PageMenuRow::Icons(icons.into_iter().filter(|(.., action)| offered.offers(action)).collect()),
+            PageMenuRow::Item { pick: RowPick::Page(action), .. } if !offered.offers(&action) => continue,
+            row => row,
+        };
+        let empty = matches!(&row, PageMenuRow::Icons(icons) if icons.is_empty());
+        let separator = matches!(row, PageMenuRow::Separator);
+        if empty || separator && out.last().is_none_or(|last| matches!(last, PageMenuRow::Separator)) {
+            continue;
+        }
+        out.push(row);
+    }
+    if matches!(out.last(), Some(PageMenuRow::Separator)) {
+        out.pop();
+    }
+    out
 }
 
 /// The default rows, in order, for a press at `at` on `page`; `picture_under` is the picture index there.
@@ -224,6 +365,8 @@ fn arrange_row(
 }
 
 /// The selected field's menu while preparing a form.
+// free-pdf-sdk: upstream's seven arguments and `field_props`.
+#[allow(clippy::too_many_arguments)]
 fn field_rows(
     ui: &mut egui::Ui,
     view: &mut DocView,
@@ -231,6 +374,7 @@ fn field_rows(
     can_modify: bool,
     name: String,
     widget: usize,
+    field_props: bool,
     pick: &mut PageMenuPick,
 ) {
     use crate::prepare::Arrange as A;
@@ -262,7 +406,8 @@ fn field_rows(
         });
         Divider::horizontal().show(ui);
     }
-    if MenuItem::new(tl!("Properties…").to_string()).show(ui).ran {
+    // free-pdf-sdk: Properties… while the profile allows `form.field.properties`.
+    if field_props && MenuItem::new(tl!("Properties…").to_string()).show(ui).ran {
         pick.field = Some(FieldMenu::Properties);
     }
     if MenuItem::new(tl!("Duplicate…").to_string()).enabled(can_modify).show(ui).ran {
@@ -275,8 +420,8 @@ fn field_rows(
     }
 }
 
-/// The menu of the link the press went to.
-fn link_rows(ui: &mut egui::Ui, view: &mut DocView, can_modify: bool, page: usize, index: usize) {
+/// The menu of the link the press went to; free-pdf-sdk: Remove all links with `remove_links`.
+fn link_rows(ui: &mut egui::Ui, view: &mut DocView, can_modify: bool, page: usize, index: usize, remove_links: bool) {
     if MenuItem::new(tl!("Properties…").to_string()).show(ui).ran {
         view.session.links.open_existing = Some((page, index));
     }
@@ -284,6 +429,9 @@ fn link_rows(ui: &mut egui::Ui, view: &mut DocView, can_modify: bool, page: usiz
         view.session.pending_edit = Some(Edit::DeleteLink { page, index });
         view.session.links.selected = None;
         view.session.links.context = None;
+    }
+    if !remove_links {
+        return;
     }
     Divider::horizontal().show(ui);
     if MenuItem::new(tl!("Remove all links").to_string()).enabled(can_modify).show(ui).ran {
@@ -306,13 +454,15 @@ fn rows(ui: &mut egui::Ui, view: &mut DocView, cx: &PageMenuCx<'_>, menu_for: Op
         && on_selected_field
         && let Some((name, widget)) = view.session.prepare.selected.clone()
     {
-        field_rows(ui, view, cx.form, can_modify, name, widget, pick);
+        field_rows(ui, view, cx.form, can_modify, name, widget, cx.offers.field_props, pick);
         return;
     }
+    // free-pdf-sdk: the link menu while the profile allows editing links; otherwise the page's own.
     if matches!(menu_for, Some(Owner::Link { .. }))
+        && cx.offers.link
         && let Some((page, index)) = view.session.links.context
     {
-        link_rows(ui, view, can_modify, page, index);
+        link_rows(ui, view, can_modify, page, index, cx.offers.remove_links);
         return;
     }
     if cx.tool == QuickTool::EditText
@@ -348,8 +498,9 @@ fn rows(ui: &mut egui::Ui, view: &mut DocView, cx: &PageMenuCx<'_>, menu_for: Op
         return;
     }
     let (page, at) = view.session.comments.context_at.unwrap_or((view.view.current, [0.0, 0.0]));
-    // On a page still being read, the picture rows appear when the answer comes.
-    let picture_under = view.session.comments.context_at.and_then(|(page, at)| {
+    // On a page still being read, the picture rows appear when the answer comes. free-pdf-sdk: Copy Image needs
+    // `edit.copy`.
+    let picture_under = view.session.comments.context_at.filter(|_| cx.offers.copy).and_then(|(page, at)| {
         view.session
             .pictures
             .get(cx.jobs, cx.wake, cx.doc, page)
@@ -370,7 +521,7 @@ fn rows(ui: &mut egui::Ui, view: &mut DocView, cx: &PageMenuCx<'_>, menu_for: Op
         can_paste_comments: cx.rights.allowed && cx.can_paste_comments,
         has_annotations: !cx.info.annotations.is_empty(),
     };
-    show_rows(ui, default_rows(&perms, page, at, picture_under), pick);
+    show_rows(ui, offered_rows(default_rows(&perms, page, at, picture_under), cx.offers.page), pick);
 }
 
 /// Shows the page menu every pass. The menu opens itself on the opener's context trigger and keeps its own open
