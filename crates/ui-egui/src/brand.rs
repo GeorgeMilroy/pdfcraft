@@ -71,6 +71,9 @@ pub struct Brand {
     /// Whether the community links (Discord, web page, GitHub, website) appear: in Help, About,
     /// Home and the title bar.
     pub community_links: bool,
+    /// free-pdf-sdk: whether About shows PdfCraft's project credits (the Contributors and Models tabs). Off, About
+    /// shows its own tab alone (crate::dialogs::about::BrandAbout).
+    pub credits: bool,
     /// The name the settings are stored under: on the web, the browser storage's folder; natively,
     /// a folder of that name inside PdfCraft's data folder when it differs from PdfCraft's own.
     pub storage_key: String,
@@ -89,6 +92,7 @@ impl Default for Brand {
             about_text: None,
             about_url: None,
             community_links: true,
+            credits: true,
             storage_key: "pdfcraft".to_owned(),
         }
     }
