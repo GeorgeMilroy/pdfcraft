@@ -422,6 +422,7 @@ impl PdfCraftApp {
             host_save: None,
             host_dirty: None,
             profile: crate::profile::UiProfile::default(),
+            edit_log: std::collections::HashMap::new(),
             os_events: None,
             close_guard: None,
             close_guard_dialog: None,
