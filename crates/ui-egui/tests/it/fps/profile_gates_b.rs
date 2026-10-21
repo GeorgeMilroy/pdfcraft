@@ -697,3 +697,18 @@ fn a_profile_change_keeps_what_was_typed_in_document_properties() {
     let s = h.state();
     assert_eq!(s.session.get(s.views[0].id).and_then(|d| d.info_value("Title")).as_deref(), Some("Typed before"), "and OK writes it");
 }
+
+#[test]
+fn reading_options_and_invisible_certifying_follow_the_commands_they_belong_to() {
+    // Reading options are a tab of Document Properties (Advanced, file.properties).
+    assert!(UiProfile::default().allows_id("a11y.reading_options"));
+    assert!(hiding(&["protect.properties"]).allows_id("a11y.reading_options"));
+    let mut h = harness(hiding(&["file.properties"]));
+    assert!(!h.state().profile.allows_id("a11y.reading_options"));
+    assert!(!h.execute("a11y.reading_options"));
+    h.run_steps(2);
+    assert!(!crate::support::dialog_open(&h));
+    // An invisible certifying signature is a way of certifying, not of approval signing.
+    assert!(!hiding(&["sign.certify"]).allows_id("sign.certify_invisible"));
+    assert!(hiding(&["sign.digital"]).allows_id("sign.certify_invisible"));
+}
