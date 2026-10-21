@@ -164,6 +164,10 @@ impl PdfCraftApp {
         if self.views.get(i).is_some_and(|v| v.session.forms.focus.is_some() || v.organize) {
             return false;
         }
+        // free-pdf-sdk: copying out of the document is the profile's Copy (edit.copy).
+        if !self.profile.allows_id("edit.copy") {
+            return false;
+        }
         if self.is_preparing()
             && let Some(names) = self.copy_selected_fields(i)
         {
@@ -200,6 +204,10 @@ impl PdfCraftApp {
     /// Cut on the canvas: objects selected in Edit a PDF, else the selected image.
     pub(crate) fn cut_from_canvas(&mut self, ctx: &egui::Context, i: usize) -> bool {
         if self.views.get(i).is_some_and(|v| v.session.forms.focus.is_some() || v.organize) {
+            return false;
+        }
+        // free-pdf-sdk: a cut copies (edit.copy) and takes the image or objects off the page (edit.image).
+        if !(self.profile.allows_id("edit.copy") && self.profile.allows_id("edit.image")) {
             return false;
         }
         if self.quick_tool == QuickTool::EditText && self.views.get(i).is_some_and(|v| v.session.objects.count() > 0) {
@@ -260,6 +268,10 @@ impl PdfCraftApp {
             self.paste_fields(i, text.as_deref());
             return;
         }
+        // free-pdf-sdk: pictures go on the page only when the profile allows image editing; text (comments) still
+        // pastes.
+        let images = self.profile.allows_id("edit.image");
+        let image = image.filter(|_| images);
         if self.quick_tool == QuickTool::EditText && self.object_clipboard.is_some() && self.pastes_objects(text.as_deref(), image.as_ref()) {
             self.paste_objects(ctx, i);
             return;
@@ -286,7 +298,9 @@ impl PdfCraftApp {
                 return;
             }
         }
-        self.paste_image(ctx, page, None);
+        if images {
+            self.paste_image(ctx, page, None);
+        }
     }
 
     /// Paste while preparing a form: the fields Copy took, when the clipboard still holds their

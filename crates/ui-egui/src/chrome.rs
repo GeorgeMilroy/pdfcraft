@@ -36,7 +36,11 @@ pub(crate) fn shell(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let window_ui = !hidden.window_ui;
     let fallback_rail = window_ui && !app.rail_controls_top && side_panels::rail_anchor(app).is_none();
     // The view controls in a bar above the document (#5240): the bar is its own row, so it never covers the page.
-    let controls_bar = window_ui && app.rail_controls_top && app.active_ids().is_some() && !app.full_screen_document();
+    let controls_bar = window_ui
+        && app.rail_controls_top
+        && app.active_ids().is_some()
+        && !app.full_screen_document()
+        && app.profile.shows_part(crate::profile::parts::RAIL);
     // free-pdf-sdk: the profile's tools rail and its side (crate::panels::tools_rail).
     let tools_rail = crate::panels::tools_rail::side(app);
     let out = AppShell::new(WindowKey::main())
@@ -97,11 +101,13 @@ fn window_body(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         && !app.full_screen_document()
         && !app.hidden_interface().window_ui
         && !(app.mode == crate::Mode::AllTools && app.all_tools_full);
-    let positional = app.active_ids().is_some_and(|(index, id)| {
-        app.session.get(id).is_some_and(|doc| {
-            doc.allows_assembly() && app.views.get(index).is_some_and(|view| view.organize || (pages && doc.read_only_reason.is_none()))
-        })
-    });
+    // free-pdf-sdk: files the profile won't insert as pages open as documents (`PdfCraftApp::insert_dropped`).
+    let positional = app.allows_page_drop()
+        && app.active_ids().is_some_and(|(index, id)| {
+            app.session.get(id).is_some_and(|doc| {
+                doc.allows_assembly() && app.views.get(index).is_some_and(|view| view.organize || (pages && doc.read_only_reason.is_none()))
+            })
+        });
     let veil = DropVeil::new(tl!("Drop to open the files"));
     // Pages thumbnails need a position too, before the window fallback can open the files.
     let veil = if positional { veil.positional() } else { veil };
@@ -139,6 +145,14 @@ fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     // The button names the choice it shows; a click steps to the next one.
     let theme_label = format!("{}: {theme_label}", tl!("Display theme"));
     let embedded = app.embedded;
+    // free-pdf-sdk: only the buttons whose commands the profile allows, and Home unless it hides Home.
+    let theme_command = ThemeChoice::NextMode.command();
+    let profile = &app.profile;
+    let (discord, shortcuts, preferences) =
+        (profile.allows_id("help.discord"), profile.allows_id("help.shortcuts"), profile.allows_id("app.preferences"));
+    // free-pdf-sdk: the theme button steps through View ▸ Display theme's modes, shown while the profile allows one.
+    let theme_mode = ["view.theme.system", "view.theme.light", "view.theme.dark"].into_iter().any(|id| profile.allows_id(id));
+    let (theme, home_button) = (profile.allows_id(&theme_command.id) && theme_mode, profile.shows_part(crate::profile::parts::HOME));
     // The title bar sits a step darker than the menu and tool bars, so the shown tab, on the panel surface,
     // stands out from the rest and joins the bars under it (#9111, #10264).
     let out = TitleBar::new()
@@ -146,7 +160,7 @@ fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         .trailing(|ui, _| {
             // One click to the community, from anywhere in the app (hidden in embedded mode, #2490). A white-label
             // brand may leave the community out (crate::brand).
-            if !embedded && crate::brand::current().community_links {
+            if !embedded && crate::brand::current().community_links && discord {
                 Button::command("help.discord")
                     .variant(Variant::GHOST)
                     .label("Discord")
@@ -154,18 +168,26 @@ fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                     .tooltip(tl!("Join the ArtCraft Discord"))
                     .show(ui);
             }
-            IconButton::command(IconId::new("circle-help"), "help.shortcuts").show(ui);
-            let theme_button = IconButton::command(IconId::new(theme_icon), ThemeChoice::NextMode.command()).label(theme_label.clone()).show(ui);
-            let opener = theme_button.response().clone();
-            Menu::context(tl!("Appearance"), &opener).show(ui, |ui, _| {
-                let appearance = CommandRef::with_params("app.preferences", serde_json::json!({ "tab": "appearance" }));
-                MenuItem::command(appearance).label(tl!("Appearance settings…")).show(ui);
-            });
-            IconButton::command(IconId::new("settings"), "app.preferences").show(ui);
+            if shortcuts {
+                IconButton::command(IconId::new("circle-help"), "help.shortcuts").show(ui);
+            }
+            if theme {
+                let theme_button = IconButton::command(IconId::new(theme_icon), theme_command.clone()).label(theme_label.clone()).show(ui);
+                let opener = theme_button.response().clone();
+                if preferences {
+                    Menu::context(tl!("Appearance"), &opener).show(ui, |ui, _| {
+                        let appearance = CommandRef::with_params("app.preferences", serde_json::json!({ "tab": "appearance" }));
+                        MenuItem::command(appearance).label(tl!("Appearance settings…")).show(ui);
+                    });
+                }
+            }
+            if preferences {
+                IconButton::command(IconId::new("settings"), "app.preferences").show(ui);
+            }
         })
         .show(ui, |ui, _| {
             let home = app.active.is_none() && !app.combine_showing();
-            if IconButton::new(IconId::new(HOME_ICON)).label(tl!("Home")).selected(home).show(ui).clicked() {
+            if home_button && IconButton::new(IconId::new(HOME_ICON)).label(tl!("Home")).selected(home).show(ui).clicked() {
                 app.active = None;
                 app.combine_tab.focused = false;
             }

@@ -218,8 +218,8 @@ fn hidden_commands_and_groups_do_not_show_or_run() {
         assert!(!mode_tab(&h, label), "the {label} mode tab shows with ui:mode_tabs hidden");
     }
     assert!(h.query_by_label("Home").is_none(), "tab strip hidden");
-    // Opening the hidden group by name does nothing.
-    assert!(h.set_option("tool", "export").is_ok());
+    // Opening the hidden group by name is refused, and nothing opens.
+    assert!(h.set_option("tool", "export").is_err());
     h.run_steps(2);
     assert!(h.query_by_label("Export a PDF").is_none(), "hidden tool group opened");
 }
