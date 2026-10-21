@@ -20,13 +20,24 @@ pub(super) fn tools_menu(_app: &PdfCraftApp) -> Vec<PanelRow> {
 
 /// The page thumbnails. A click goes to the page; ⌘/Ctrl-click and ⇧-click pick several pages (the selection page
 /// commands and Print act on) without moving the document. The context menu offers Extract, Cut, Copy and Paste on
-/// the picked pages; dragging moves them to the gap they are dropped on.
+/// the picked pages; dragging moves them to the gap they are dropped on. free-pdf-sdk: what the document permits greys
+/// out, what the profile refuses doesn't show: changing pages needs the Pages feature, and each menu row its command.
 pub(super) fn body(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
     let mut result = PanelResult::default();
     let Some((index, id)) = app.active_ids() else { return result };
     let modal = app.modal_open() || app.palette_open;
     let Some(doc) = app.session.get(id) else { return result };
-    let editable = doc.allows_assembly() && doc.read_only_reason.is_none() && !modal;
+    let offers = |id: &str| super::offers(&app.profile, id);
+    let (extract, split, replace, cut, copy, paste, delete) = (
+        offers("page.extract"),
+        offers("page.split"),
+        offers("page.replace"),
+        offers("page.cut"),
+        offers("page.copy"),
+        offers("page.paste"),
+        offers("page.delete"),
+    );
+    let editable = doc.allows_assembly() && doc.read_only_reason.is_none() && !modal && app.profile.allows_feature(crate::features::Feature::Pages);
     let count = doc.info.pages.len();
     let Some(view) = app.views.get_mut(index) else { return result };
 
@@ -84,11 +95,11 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
             }
             ThumbnailEvent::Delete(_) => {
                 // The menu bar owns keys while its menu is open, even over the thumbnails.
-                if editable && !craft::ui::menu::bar::is_open(ui.ctx()) {
+                if editable && delete && !craft::ui::menu::bar::is_open(ui.ctx()) {
                     delete_pages(view, count, doc.edit_generation());
                 }
             }
-            ThumbnailEvent::ContextMenu(request) => target = Some(request.key),
+            ThumbnailEvent::ContextMenu(request) if extract || split || replace || cut || copy || paste || delete => target = Some(request.key),
             ThumbnailEvent::FilesDropped { insert, files, .. } => {
                 view.panel_gap = Some(insert);
                 view.dropped_files = Some((insert, files));
@@ -99,30 +110,30 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
 
     if let Some(page) = target {
         let menu = Menu::context(tl!("Pages"), &output.response).show(ui, |ui, _| {
-            if MenuItem::new(tl!("Extract pages")).show(ui).ran {
+            if extract && MenuItem::new(tl!("Extract pages")).show(ui).ran {
                 view.pending_action = Some(crate::canvas::ViewAction::Extract);
             }
-            if MenuItem::new(tl!("Split document…")).show(ui).ran {
+            if split && MenuItem::new(tl!("Split document…")).show(ui).ran {
                 if view.selected.items.is_empty() {
                     view.select_pages(&[page]);
                 }
                 view.pending_action = Some(crate::canvas::ViewAction::SplitBeforeSelected);
             }
-            if MenuItem::new(tl!("Replace pages…")).enabled(editable).show(ui).ran {
+            if replace && MenuItem::new(tl!("Replace pages…")).enabled(editable).show(ui).ran {
                 view.pending_action = Some(crate::canvas::ViewAction::ReplacePages);
             }
-            if MenuItem::new(tl!("Cut")).enabled(editable).show(ui).ran {
+            if cut && MenuItem::new(tl!("Cut")).enabled(editable).show(ui).ran {
                 view.pending_action = Some(crate::canvas::ViewAction::CopyPages { cut: true });
             }
-            if MenuItem::new(tl!("Copy")).show(ui).ran {
+            if copy && MenuItem::new(tl!("Copy")).show(ui).ran {
                 view.pending_action = Some(crate::canvas::ViewAction::CopyPages { cut: false });
             }
-            if MenuItem::new(tl!("Paste after")).enabled(editable).show(ui).ran {
+            if paste && MenuItem::new(tl!("Paste after")).enabled(editable).show(ui).ran {
                 view.pending_action = Some(crate::canvas::ViewAction::PastePages);
             }
             // Never every page: a document keeps at least one.
             let some_left = view.target_pages().len() < count;
-            if MenuItem::new(tl!("Delete pages")).enabled(editable && some_left).show(ui).ran {
+            if delete && MenuItem::new(tl!("Delete pages")).enabled(editable && some_left).show(ui).ran {
                 delete_pages(view, count, doc.edit_generation());
             }
         });

@@ -61,8 +61,9 @@ pub(crate) fn start_rename(ctx: &egui::Context, doc: pdfcraft_engine::DocId, pat
     request_rename(ctx, list_id(doc), &path.to_vec());
 }
 
-/// The Bookmark options menu rows.
-pub(super) fn options_menu(_app: &PdfCraftApp) -> Vec<PanelRow> {
+/// The Bookmark options menu rows. free-pdf-sdk: only those the profile offers (making bookmarks and pasting them are
+/// the Bookmarks feature's).
+pub(super) fn options_menu(app: &PdfCraftApp) -> Vec<PanelRow> {
     [
         "bookmark.from_structure",
         "bookmark.from_text_styles",
@@ -72,13 +73,16 @@ pub(super) fn options_menu(_app: &PdfCraftApp) -> Vec<PanelRow> {
         "bookmark.expand_level",
     ]
     .into_iter()
+    .filter(|id| super::offers(&app.profile, id))
     .map(|id| PanelRow::Command(CommandRef::new(id)))
     .collect()
 }
 
-/// The header's New bookmark button, shown while the document may be edited.
+/// The header's New bookmark button, shown while the document may be edited (free-pdf-sdk: and the profile offers
+/// adding bookmarks).
 pub(super) fn header(app: &PdfCraftApp, ui: &mut egui::Ui) {
-    let editable = app.active_ids().and_then(|(_, id)| app.session.get(id)).is_some_and(|d| d.allows_assembly() && d.read_only_reason.is_none());
+    let editable = app.active_ids().and_then(|(_, id)| app.session.get(id)).is_some_and(|d| d.allows_assembly() && d.read_only_reason.is_none())
+        && super::offers(&app.profile, "bookmark.add");
     if editable {
         IconButton::command(IconSpec::svg(IconId::new("bookmark-plus")), CommandRef::new("bookmark.add")).show(ui);
     }
@@ -216,7 +220,8 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
     let mut result = PanelResult::default();
     let Some((index, id)) = app.active_ids() else { return result };
     let Some(doc) = app.session.get(id) else { return result };
-    let editable = doc.allows_assembly() && doc.read_only_reason.is_none();
+    // free-pdf-sdk: renaming and the bookmark menu change bookmarks, the Bookmarks feature's.
+    let editable = doc.allows_assembly() && doc.read_only_reason.is_none() && app.profile.allows_feature(crate::features::Feature::Bookmarks);
     let can_paste = app.bookmark_clipboard.is_some();
     let info = &doc.info;
     let outline = info.outline.as_slice();

@@ -23,9 +23,16 @@ use super::tools::{Rows, caption_row};
 use crate::canvas::ViewAction;
 use crate::{LeftPanel, PdfCraftApp};
 
-/// Whether the left panel is Organize pages: the tool is chosen, or the active view shows the grid.
+/// Whether the left panel is Organize pages: the tool is chosen, or the active view shows the grid,
+/// and the profile offers organizing pages.
 pub(crate) fn showing(app: &PdfCraftApp) -> bool {
-    app.left == LeftPanel::Tool("organize") || app.active.and_then(|i| app.views.get(i)).is_some_and(|v| v.organize)
+    (app.left == LeftPanel::Tool("organize") || app.active.and_then(|i| app.views.get(i)).is_some_and(|v| v.organize))
+        && app.profile.allows_feature(crate::features::Feature::Pages)
+        && offers(app, "page.organize")
+}
+
+fn offers(app: &PdfCraftApp, id: &str) -> bool {
+    crate::panels::offers(&app.profile, id)
 }
 
 /// The panel of the workspace Organize was opened from, shown again once Organize closes (by
@@ -88,6 +95,9 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let Some(doc) = app.session.get(id) else { return };
     let info = &doc.info;
     let editable = doc.allows_assembly();
+    // The profile's refusals don't show; the document's permissions grey out.
+    let offered = |id: &str| crate::panels::offers(&app.profile, id);
+    let later = !app.profile.hide_planned;
     let n = info.pages.len();
     let mut act: Option<Act> = None;
     let Some(view) = app.views.get_mut(index) else { return };
@@ -108,13 +118,14 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let can_delete = editable && targets.len() < n;
     Row::new().show(ui, |ui, _| {
         let buttons = [
-            (IconId::new("rotate_ccw"), "Rotate counterclockwise", editable),
-            (IconId::new("rotate_cw"), "Rotate clockwise", editable),
-            (IconId::new("trash-2"), "Delete pages (Delete)", can_delete),
-            (IconId::new("file-output"), "Extract pages to a new document", editable),
+            (IconId::new("rotate_ccw"), "Rotate counterclockwise", editable, "page.rotate_ccw"),
+            (IconId::new("rotate_cw"), "Rotate clockwise", editable, "page.rotate"),
+            (IconId::new("trash-2"), "Delete pages (Delete)", can_delete, "page.delete"),
+            (IconId::new("file-output"), "Extract pages to a new document", editable, "page.extract"),
         ];
-        for (at, (icon, label, enabled)) in buttons.into_iter().enumerate() {
-            if !IconButton::new(icon).label(tl!(label).to_owned()).enabled(enabled).show(ui).clicked() {
+        for (at, (icon, label, enabled, command)) in buttons.into_iter().enumerate() {
+            // free-pdf-sdk: a button the profile refuses is left out.
+            if !offered(command) || !IconButton::new(icon).label(tl!(label).to_owned()).enabled(enabled).show(ui).clicked() {
                 continue;
             }
             act = Some(match at {
@@ -130,20 +141,36 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let crop = info.pages.get(last).map_or([0.0, 0.0, 612.0, 792.0], |p| p.crop);
     let (w, h) = ((crop[2] - crop[0]).abs().max(1.0) as f64, (crop[3] - crop[1]).abs().max(1.0) as f64);
     let row = |icon, label, act, enabled, later, space| Line::Row { icon, label, act, enabled, later, space };
-    let mut lines = vec![
+    // free-pdf-sdk: the ways to insert the profile offers; Insert shows with at least one.
+    let inserts = [offered("page.insert_blank"), offered("page.insert"), offered("page.duplicate")];
+    // Each row with the group it starts or continues, and whether the profile shows it (its command offered; a
+    // planned row not with hide_planned).
+    let candidates = [
         // Production's Insert is one row that opens a menu of the three ways to insert.
-        row("file-plus-2", "Insert", None, editable, false, false),
-        row("replace", "Replace", Some(Act::View(ViewAction::ReplacePages)), editable, false, true),
-        row("scissors", "Split", Some(Act::View(ViewAction::Split)), editable, false, false),
-        row("hash", "Bates numbering", Some(Act::Command("edit.bates")), true, false, false),
-        row("square-dashed-mouse-pointer", "Set page boxes", Some(Act::Command("page.boxes")), true, false, true),
-        row("crop", "Crop pages", Some(Act::Command("page.crop")), true, false, false),
-        row("presentation", "Page transitions", Some(Act::Command("page.transitions")), true, true, false),
-        row("file-text", "Page templates", None, true, true, false),
-        row("printer", "Print pages", Some(Act::Command("print.dialog")), true, false, false),
-        row("tag", "Page labels", Some(Act::Command("page.number")), true, false, true),
-        row("info", "Page properties", Some(Act::Command("page.properties")), true, false, false),
+        (0, row("file-plus-2", "Insert", None, editable, false, false), inserts.contains(&true)),
+        (1, row("replace", "Replace", Some(Act::View(ViewAction::ReplacePages)), editable, false, true), offered("page.replace")),
+        (1, row("scissors", "Split", Some(Act::View(ViewAction::Split)), editable, false, false), offered("page.split")),
+        (1, row("hash", "Bates numbering", Some(Act::Command("edit.bates")), true, false, false), offered("edit.bates")),
+        (2, row("square-dashed-mouse-pointer", "Set page boxes", Some(Act::Command("page.boxes")), true, false, true), offered("page.boxes")),
+        (2, row("crop", "Crop pages", Some(Act::Command("page.crop")), true, false, false), offered("page.crop")),
+        (2, row("presentation", "Page transitions", Some(Act::Command("page.transitions")), true, true, false), later && offered("page.transitions")),
+        (2, row("file-text", "Page templates", None, true, true, false), later),
+        (2, row("printer", "Print pages", Some(Act::Command("print.dialog")), true, false, false), offered("print.dialog")),
+        (3, row("tag", "Page labels", Some(Act::Command("page.number")), true, false, true), offered("page.number")),
+        (3, row("info", "Page properties", Some(Act::Command("page.properties")), true, false, false), offered("page.properties")),
     ];
+    // The first row left in a group keeps the group's room above it; the first row of all has none.
+    let mut lines = Vec::new();
+    let mut group = None;
+    for (g, mut line, shown) in candidates {
+        if !shown {
+            continue;
+        }
+        let Line::Row { space, .. } = &mut line;
+        *space = !lines.is_empty() && group != Some(g);
+        group = Some(g);
+        lines.push(line);
+    }
     let out = List::<usize>::new(tl!("Page actions").to_owned())
         .select(SelectMode::Single)
         .activate(ActivateOn::Click)
@@ -164,7 +191,7 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let mut menu_at: Option<egui::Pos2> = ui.ctx().data(|d| d.get_temp::<Option<egui::Pos2>>(menu_id)).flatten();
     for event in &out.events {
         match event {
-            CollectionEvent::ContextMenu(request) => menu_at = Some(request.at),
+            CollectionEvent::ContextMenu(request) if inserts.contains(&true) => menu_at = Some(request.at),
             CollectionEvent::Activate(at) if matches!(lines.get(*at), Some(Line::Row { label: "Insert", enabled: true, .. })) => {
                 menu_at = Some(ui.ctx().pointer_latest_pos().unwrap_or_else(|| out.response.rect.left_top()));
             }
@@ -172,11 +199,15 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         }
     }
     if let Some(at) = menu_at {
-        let entries = [
+        let entries: Vec<Entry<u8>> = [
             Entry::new(0u8, tl!("Insert a blank page after the selection").to_owned()),
             Entry::new(1u8, tl!("Insert pages from a file…").to_owned()),
             Entry::new(2u8, tl!("Duplicate pages").to_owned()),
-        ];
+        ]
+        .into_iter()
+        .zip(inserts)
+        .filter_map(|(entry, shown)| shown.then_some(entry))
+        .collect();
         let mut open = true;
         let picked =
             Menu::context(tl!("Insert").to_owned(), &out.response).anchor(Anchor::Point(at)).open(Bind::bound(&mut open)).pick(ui, &entries).picked;

@@ -630,6 +630,37 @@ fn fox_pages_pdf() -> Vec<u8> {
     bytes
 }
 
+/// free-pdf-sdk: a paragraph waiting to open (a switching click asked for it just before the profile changed) is Edit
+/// text & images' too: under Add text it opens only while the profile offers that tool, and otherwise keeps waiting.
+#[test]
+fn a_waiting_paragraph_opens_only_while_edit_text_is_offered() {
+    use crate::profile::UiProfile;
+    let hidden = UiProfile { hidden: ["edit.edit_text".to_string()].into_iter().collect(), ..UiProfile::default() };
+    for (profile, opens) in [(UiProfile::default(), true), (hidden, false)] {
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(1400.0, 900.0)).build_eframe(move |cc| {
+            crate::PdfCraftApp::install_runtime(&cc.egui_ctx);
+            let mut app = PdfCraftApp::for_unit_tests();
+            app.set_option(&cc.egui_ctx, "language", "en").unwrap();
+            app.open_bytes(&egui::Context::default(), "fox.pdf", None, fox_pages_pdf()).unwrap();
+            app.set_profile(profile);
+            app
+        });
+        h.run_steps(3);
+        let ctx = h.ctx.clone();
+        assert!(h.state_mut().execute(&ctx, "edit.text"));
+        h.run_steps(3);
+        let app = h.state_mut();
+        let block = app.session.get(app.views[0].id).unwrap().text_blocks(0)[0].clone();
+        app.views[0].session.pending_text_open = Some((0, pdfcraft_engine::BlockKey::of(&block)));
+        h.run_steps(2);
+        let session = &h.state().views[0].session;
+        assert_eq!(session.line_editor.is_some(), opens, "the waiting paragraph opened");
+        // This holds whatever passes a step runs: without the gate, an editor opened in one pass is closed again by the
+        // next one's enforce_profile, but the paragraph has stopped waiting.
+        assert_eq!(session.pending_text_open.is_none(), opens, "it stopped waiting");
+    }
+}
+
 /// Replace all rewrites the matches of every page in one undo step, and a page whose text was
 /// read but holds no match (the third) neither takes part in the step nor stops it.
 #[test]

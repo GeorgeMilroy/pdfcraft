@@ -18,6 +18,8 @@ use egui::Color32;
 
 use super::edit::{actions_menu, edit_panel, stamp_palette};
 use super::{Availability, LeftPanel, PdfCraftApp, TOOL_GROUPS, ToolGroup, ToolItem, catalog};
+use super::{group_shown, item_shown, offers};
+use crate::features::Feature;
 
 const COLLAPSED_TOOLS: usize = 14;
 
@@ -74,7 +76,7 @@ pub fn left_panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         // Organize pages has its own panel whenever the grid shows (with a document open).
         _ if app.active.is_some() && crate::organize_panel::showing(app) => crate::organize_panel::panel(app, ui),
         LeftPanel::AllTools => all_tools(app, ui),
-        LeftPanel::Tool(id) => match catalog::group(id).filter(|g| !app.profile.hides_group(g.id)) {
+        LeftPanel::Tool(id) => match catalog::group(id).filter(|g| group_shown(&app.profile, g)) {
             Some(g) => tool_detail(app, ui, g),
             None => app.left = LeftPanel::AllTools,
         },
@@ -103,13 +105,13 @@ fn tool_row(g: &'static ToolGroup, pinned: bool) -> ListRow<'static> {
 /// The groups the All tools list shows: the first few until View more shows them all. A group the profile hides is
 /// not listed, and the first few count only the listed ones, so hiding some never pushes the rest behind View more.
 fn visible_tools(app: &PdfCraftApp) -> Vec<&'static ToolGroup> {
-    let kept = TOOL_GROUPS.iter().filter(|g| !app.profile.hides_group(g.id));
+    let kept = TOOL_GROUPS.iter().filter(|g| group_shown(&app.profile, g));
     if app.all_tools_expanded { kept.collect() } else { kept.take(COLLAPSED_TOOLS).collect() }
 }
 
 /// Whether View more has anything to add: the profile keeps more groups than the collapsed list holds.
 fn more_tools(app: &PdfCraftApp) -> bool {
-    TOOL_GROUPS.iter().filter(|g| !app.profile.hides_group(g.id)).count() > COLLAPSED_TOOLS
+    TOOL_GROUPS.iter().filter(|g| group_shown(&app.profile, g)).count() > COLLAPSED_TOOLS
 }
 
 /// The natural sidebar width of all localized rows, including icons, badges, pins and the dock body's two insets.
@@ -212,11 +214,13 @@ fn tool_detail(app: &mut PdfCraftApp, ui: &mut egui::Ui, g: &'static ToolGroup) 
     }
     // Add a stamp: the palette.
     if g.id == "stamp" {
-        stamp_palette(app, ui);
+        if offers(&app.profile, "comment.stamp") {
+            stamp_palette(app, ui);
+        }
         return;
     }
     // Prepare a form: Preview fills the form as a reader would; Edit goes back.
-    if g.id == "form" {
+    if g.id == "form" && app.profile.allows_feature(Feature::FormDesign) {
         if let Some(view) = app.active.and_then(|i| app.views.get_mut(i)) {
             Checkbox::new(Bind::bound(&mut view.session.prepare.show_tab_numbers)).label(tl!("Show tab numbers").to_owned()).show(ui);
         }
@@ -242,7 +246,7 @@ fn tool_detail(app: &mut PdfCraftApp, ui: &mut egui::Ui, g: &'static ToolGroup) 
             if g.id == "fill_sign" && (item.command.starts_with("sign.fill.signature") || item.command.starts_with("sign.fill.initials")) {
                 continue;
             }
-            if !app.profile.allows_id(item.command) {
+            if !item_shown(&app.profile, item) {
                 continue;
             }
             lines.push(Line::Item(item));
@@ -315,10 +319,10 @@ pub(crate) fn footer(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         );
     }
     let mut run = None;
-    if Button::new(tl!("Clear all").to_owned()).enabled(marks > 0).show(ui).clicked() {
+    if offers(&app.profile, "redact.clear") && Button::new(tl!("Clear all").to_owned()).enabled(marks > 0).show(ui).clicked() {
         run = Some("redact.clear");
     }
-    if Button::new(tl!("Redact all").to_owned()).enabled(marks > 0).show(ui).clicked() {
+    if offers(&app.profile, "redact.apply") && Button::new(tl!("Redact all").to_owned()).enabled(marks > 0).show(ui).clicked() {
         run = Some("redact.apply");
     }
     if let Some(cmd) = run {

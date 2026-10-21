@@ -163,6 +163,29 @@ fn form_edit_pages(
     (changed_pages, unbaked)
 }
 
+/// The command a queued view action stands for, which the profile must allow for it to run.
+fn view_action_command(action: &crate::canvas::ViewAction) -> Option<&'static str> {
+    use crate::canvas::ViewAction as A;
+    Some(match action {
+        A::InsertFromFile | A::InsertFromFileAt(_) => "page.insert",
+        A::ReplacePages => "page.replace",
+        A::Save => "file.save",
+        A::Extract => "page.extract",
+        A::Split | A::SplitBeforeSelected => "page.split",
+        A::CopyPages { cut: true } => "page.cut",
+        A::CopyPages { cut: false } => "page.copy",
+        A::PastePages => "page.paste",
+        // Enhancing changes the page through the session, not an edit the profile could refuse.
+        A::EnhanceCamera | A::CameraLevel => "ocr.enhance_camera",
+        A::Replace { .. } => "edit.replace",
+        // The ask before a delete opens only for a delete the profile allows.
+        A::ConfirmDeletePages { .. } => "page.delete",
+        // Turning applies an edit, and the next command runs through `execute`: both are gated.
+        // Locking signatures applies an edit, which the profile gates too.
+        A::CancelCamera | A::CameraRotate { .. } | A::CameraNext(_) | A::LockSignatures => return None,
+    })
+}
+
 impl PdfCraftApp {
     /// Apply an edit to the active document. Returns `true` on success; failures are shown.
     pub fn apply_edit(&mut self, ctx: &egui::Context, edit: Edit) -> bool {
@@ -566,7 +589,15 @@ impl PdfCraftApp {
         if let Some((at, files)) = self.views.get_mut(i).and_then(|v| v.dropped_files.take()) {
             self.insert_dropped(ctx, files, at);
         }
-        match self.views.get_mut(i).and_then(|v| v.pending_action.take()) {
+        let mut action = self.views.get_mut(i).and_then(|v| v.pending_action.take());
+        // An action whose command the profile refuses doesn't run, whatever queued it.
+        if let Some(command) = action.as_ref().and_then(view_action_command)
+            && !self.profile.allows_id(command)
+        {
+            self.notify(tl!("Not allowed"));
+            action = None;
+        }
+        match action {
             Some(crate::canvas::ViewAction::InsertFromFile) => self.insert_from_file_dialog(),
             Some(crate::canvas::ViewAction::InsertFromFileAt(at)) => self.insert_from_file_at(Some(at)),
             Some(crate::canvas::ViewAction::ReplacePages) => self.replace_pages_dialog(),
@@ -822,10 +853,16 @@ impl PdfCraftApp {
             self.notify_tr("A document needs at least one page: copy instead");
             return;
         }
-        self.page_clipboard = Some(crate::PageClip { from: id, name: doc.name.clone(), bytes: doc.bytes.clone(), pages: pages.clone() });
-        if cut {
-            self.apply_edit(ctx, Edit::DeletePages { pages: pages.clone() });
+        let clip = crate::PageClip { from: id, name: doc.name.clone(), bytes: doc.bytes.clone(), pages: pages.clone() };
+        if !self.profile.allows_id(if cut { "page.cut" } else { "page.copy" }) {
+            self.notify(tl!("Not allowed"));
+            return;
         }
+        // A cut the document or the profile refuses leaves the clipboard as it was.
+        if cut && !self.apply_edit(ctx, Edit::DeletePages { pages: pages.clone() }) {
+            return;
+        }
+        self.page_clipboard = Some(clip);
         let what = if pages.len() == 1 { tl!("1 page").to_string() } else { crate::i18n::fmt(tl!("{n} pages"), &[("n", &pages.len().to_string())]) };
         if cut {
             self.notify_fmt("Cut {what}", &[("what", &what)]);
@@ -1393,13 +1430,18 @@ impl PdfCraftApp {
                 let (page, [left, top]) =
                     self.session.get(id).and_then(|d| self.views.get(i)?.bookmark_position(&d.info)).unwrap_or((current, [None, None]));
                 let (left, top) = (left.map(f64::from), top.map(f64::from));
-                self.apply_edit(ctx, Edit::AddBookmark { parent: vec![], index: n, title: "Untitled".into(), page, left, top });
+                if !self.apply_edit(ctx, Edit::AddBookmark { parent: vec![], index: n, title: "Untitled".into(), page, left, top }) {
+                    return;
+                }
                 // Like Acrobat: the new bookmark starts in rename mode.
                 crate::panels::bookmarks::start_rename(ctx, id, &[n]);
                 self.set_right(Some(crate::RightPanel::Bookmarks));
                 return;
             }
             A::StartRename(path) => {
+                if !self.profile.allows_feature(crate::features::Feature::Bookmarks) {
+                    return;
+                }
                 crate::panels::bookmarks::start_rename(ctx, id, &path);
                 return;
             }

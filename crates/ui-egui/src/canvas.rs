@@ -907,6 +907,9 @@ struct PageBodyCx<'a> {
     preparing: bool,
     calc_order: bool,
     editing_content: bool,
+    /// free-pdf-sdk: the profile offers Edit text & images (`edit.edit_text`). The page's own paragraphs and pictures
+    /// are that tool's: without it Add text, and the Edit panel left open, leave them alone.
+    edit_text_offered: bool,
     allowed: bool,
     can_modify: bool,
     can_copy: bool,
@@ -1004,7 +1007,9 @@ fn page_parts_of(ui: &mut egui::Ui, body: &PageBody<'_>, session: &mut PageSessi
         // A picture being cropped holds every press on its page: its paragraphs and added text take none there.
         let cropping = session.image_selection.as_ref().filter(|s| s.crop.is_some()).map(|s| s.page);
         for placed in body.pages.iter().filter(|placed| Some(placed.page) != cropping) {
-            if cx.can_modify && matches!(cx.tool, QuickTool::EditText | QuickTool::AddText) {
+            // free-pdf-sdk: the page's own paragraphs are Edit text & images': Add text opens and moves them only while
+            // the profile offers that tool too.
+            if cx.edit_text_offered && cx.can_modify && matches!(cx.tool, QuickTool::EditText | QuickTool::AddText) {
                 parts.extend(crate::edit_text_ui::page_parts(session, cx.doc, placed.page, placed, geo, cx.tool == QuickTool::AddText));
             }
         }
@@ -1061,7 +1066,7 @@ fn page_parts_of(ui: &mut egui::Ui, body: &PageBody<'_>, session: &mut PageSessi
         let field_tool = matches!(cx.tool, QuickTool::Field(_));
         crate::prepare::tool::page_parts(&mut parts, session, cx.form, cx.info, body.pages, cx.rotation, field_tool);
     }
-    if cx.tool == QuickTool::EditText && cx.can_modify {
+    if cx.editing_content && cx.tool == QuickTool::EditText && cx.can_modify {
         crate::object_ui::page_parts(&mut parts, session, cx.doc, cx.info, body.pages, geo);
     }
     parts
@@ -1470,11 +1475,14 @@ fn page_body(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallbac
             Some((Owner::Added { index }, page)) => Some((page, index)),
             _ => None,
         };
+        // free-pdf-sdk: the page's own pictures and paragraphs (their outlines, frames and the paragraph editor) are
+        // Edit text & images': none of them while the profile refuses that tool.
+        let (offered, adding_text) = (cx.edit_text_offered, cx.tool == QuickTool::AddText);
         let edits = [
-            crate::edit_text_ui::picture_controls(ui, body, session, cx.doc, cx.info, geo),
+            if offered { crate::edit_text_ui::picture_controls(ui, body, session, cx.doc, cx.info, geo) } else { None },
             crate::object_ui::object_controls(ui, body, session, cx.info, parts_out.press.as_slice(), geo),
             crate::content_ui::content_controls(ui, body, session, cx.doc, added_hovered, cx.view_key),
-            crate::edit_text_ui::paragraph_controls(ui, body, session, cx.doc, parts_out, geo, cx.tool == QuickTool::AddText),
+            if offered { crate::edit_text_ui::paragraph_controls(ui, body, session, cx.doc, parts_out, geo, adding_text) } else { None },
         ];
         // One edit per pass, the first control's that made one, as each control's own `or` keeps its first.
         if let Some(edit) = edits.into_iter().flatten().next() {
@@ -1755,9 +1763,16 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
     let preparing = app.is_preparing();
     // Prepare a form ▸ Calculation order: the order's steps and links on the page.
     let calc_order = preparing && crate::side_panels::panel_visible(app, crate::LeftPanel::CalculationOrder);
-    // Edit a PDF: added text and images can be selected, moved and edited.
-    let editing_content =
-        crate::side_panels::panel_visible(app, crate::LeftPanel::Tool("edit")) || matches!(app.quick_tool, QuickTool::AddText | QuickTool::EditText);
+    // Edit a PDF: added text and images can be selected, moved and edited. free-pdf-sdk: only while the profile allows
+    // editing content and offers a tool that edits it, Edit text & images or Add text: without them no Edit text part,
+    // control or key takes input, and nothing added stays selected. A text box left open when the profile hid both is
+    // applied, or dropped if the fonts can't draw it, by `enforce_profile`.
+    let edit_text_offered = crate::panels::offers(&app.profile, "edit.edit_text");
+    let added_text_offered = edit_text_offered || crate::panels::offers(&app.profile, "edit.text");
+    let editing_content = app.profile.allows_feature(crate::features::Feature::EditContent)
+        && added_text_offered
+        && (crate::side_panels::panel_visible(app, crate::LeftPanel::Tool("edit"))
+            || matches!(app.quick_tool, QuickTool::AddText | QuickTool::EditText));
     let chosen = app.quick_tool;
     let navigation = app.navigation_options();
     let presenting = app.views[index].presenting();
@@ -1886,6 +1901,7 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
         preparing,
         calc_order,
         editing_content,
+        edit_text_offered,
         allowed,
         can_modify,
         can_copy: doc.allows_copying(),

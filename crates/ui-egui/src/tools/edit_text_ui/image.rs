@@ -726,12 +726,46 @@ pub(crate) struct PictureMenu<'a> {
     pub(crate) can_paste: bool,
     pub(crate) at: Option<[f64; 2]>,
     pub(crate) rotation: u16,
+    /// free-pdf-sdk: the rows the profile offers.
+    pub(crate) offers: PictureOffers,
+}
+
+/// free-pdf-sdk: the picture menu's rows that run another command, as the profile
+/// ([`crate::profile::UiProfile`]) offers them; the others are not drawn. Changing the picture
+/// needs no row here: the menu shows only under Edit text & images, which needs content editing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PictureOffers {
+    /// Copying the picture out: Cut Image, Copy Image and Save Image As… (`edit.copy`).
+    pub copy: bool,
+    /// Add a sticky note here (`comment.note`).
+    pub note: bool,
+    /// Draw freehand (`comment.ink`).
+    pub draw: bool,
+    /// Redact Image (`redact.mark`).
+    pub redact: bool,
+    /// Create Link… (`edit.link`).
+    pub link: bool,
+    /// Recognize Text… (`ocr.recognize`).
+    pub recognize: bool,
+}
+
+impl PictureOffers {
+    pub(crate) fn of(profile: &crate::profile::UiProfile) -> Self {
+        Self {
+            copy: profile.allows_id("edit.copy"),
+            note: profile.allows_id("comment.note"),
+            draw: profile.allows_id("comment.ink"),
+            redact: profile.allows_id("redact.mark"),
+            link: profile.allows_id("edit.link"),
+            recognize: profile.allows_id("ocr.recognize"),
+        }
+    }
 }
 
 /// The right-click menu of the selected picture `menu.hit` on `menu.page`; the action it asks the
 /// caller to run, if any (edits it makes itself are queued on `session`).
 pub(crate) fn picture_menu(ui: &mut egui::Ui, session: &mut PageSession, menu: &PictureMenu<'_>) -> Option<ImageAction> {
-    let PictureMenu { images, page, hit, can_paste, at, rotation } = *menu;
+    let PictureMenu { images, page, hit, can_paste, at, rotation, offers } = *menu;
     let img = images.get(hit)?;
     use pdfcraft_engine::ImageEdit as E;
     let raster = !img.is_form;
@@ -745,7 +779,10 @@ pub(crate) fn picture_menu(ui: &mut egui::Ui, session: &mut PageSession, menu: &
         Ccw,
         Cw,
     }
-    let mut picks = vec![(Pick::Note, IconId::new("note"), tl!("Add a sticky note here"))];
+    let mut picks = Vec::new();
+    if offers.note {
+        picks.push((Pick::Note, IconId::new("note"), tl!("Add a sticky note here")));
+    }
     if raster {
         picks.push((Pick::Crop, IconId::new("crop"), tl!("Crop")));
     }
@@ -766,10 +803,10 @@ pub(crate) fn picture_menu(ui: &mut egui::Ui, session: &mut PageSession, menu: &
     }
 
     let _ = Divider::horizontal().show(ui);
-    if item(ui, true, tl!("Cut Image")) {
+    if offers.copy && item(ui, true, tl!("Cut Image")) {
         action = Some(ImageAction::Cut(page, hit));
     }
-    if item(ui, true, tl!("Copy Image")) {
+    if offers.copy && item(ui, true, tl!("Copy Image")) {
         action = Some(ImageAction::Copy(page, hit));
     }
     if item(ui, can_paste, tl!("Paste")) {
@@ -807,21 +844,25 @@ pub(crate) fn picture_menu(ui: &mut egui::Ui, session: &mut PageSession, menu: &
     if item(ui, raster, tl!("Replace image")) {
         action = Some(ImageAction::Replace(page, hit));
     }
-    if item(ui, raster, tl!("Save Image As…")) {
+    if offers.copy && item(ui, raster, tl!("Save Image As…")) {
         action = Some(ImageAction::Save(page, hit));
     }
-    let _ = Divider::horizontal().show(ui);
-    if item(ui, true, tl!("Draw freehand")) {
+    if offers.draw || offers.redact {
+        let _ = Divider::horizontal().show(ui);
+    }
+    if offers.draw && item(ui, true, tl!("Draw freehand")) {
         action = Some(ImageAction::DrawFreehand);
     }
-    if item(ui, true, tl!("Redact Image")) {
+    if offers.redact && item(ui, true, tl!("Redact Image")) {
         action = Some(ImageAction::Redact(page, hit));
     }
-    let _ = Divider::horizontal().show(ui);
-    if item(ui, true, tl!("Create Link…")) {
+    if offers.link || offers.recognize {
+        let _ = Divider::horizontal().show(ui);
+    }
+    if offers.link && item(ui, true, tl!("Create Link…")) {
         action = Some(ImageAction::Link(page, hit));
     }
-    if item(ui, true, tl!("Recognize Text…")) {
+    if offers.recognize && item(ui, true, tl!("Recognize Text…")) {
         action = Some(ImageAction::Recognize(page));
     }
     let _ = Divider::horizontal().show(ui);

@@ -13,6 +13,7 @@ use craft::ui::sections::{HeaderAction, Panel, Section};
 use craft::ui::tile_grid::{CaptionPlace, Tile, TileGrid, TileGroup};
 
 use super::{Availability, PdfCraftApp, ToolGroup, ToolItem, catalog};
+use super::{item_shown, offers};
 
 /// The page operations Edit shows as a row of icon buttons, as Acrobat's Edit panel does.
 const EDIT_PAGE_BUTTONS: [&str; 4] = ["page.rotate", "page.insert", "page.delete", "page.extract"];
@@ -30,19 +31,23 @@ const EDIT_OTHER_TOOLS: [&str; 3] = ["combine", "redact", "form"];
 /// Every item comes from the catalogue, so its label, icon and availability have one source.
 pub(super) fn edit_panel(app: &mut PdfCraftApp, ui: &mut egui::Ui, g: &'static ToolGroup) {
     let items = || g.sections.iter().flat_map(|s| s.items.iter());
-    let item = |command: &str| items().find(|i| i.command == command);
+    let profile = app.profile.clone();
+    let item = |command: &str| items().find(|i| i.command == command).filter(|i| item_shown(&profile, i));
     let mut run = None;
     let mut tool = None;
     Panel::new(tl!(g.label).to_string()).show(ui, |ui, _| {
-        // Several objects selected: how many, and how to move them. Acrobat's panel has no idle hint.
-        let count =
-            app.active_ids().filter(|_| app.quick_tool == crate::QuickTool::EditText).map_or(0, |(i, _)| app.views[i].session.objects.count());
-        if count > 0 {
-            Text::new(crate::i18n::trn(crate::i18n::current(), count as u64, "{n} object selected", "{n} objects selected")).show(ui);
-            Text::new(tl!("Drag the selection to move it. Esc clears the selection.").to_string()).show(ui);
-        }
-        // Format text at the top while text is selected or being added.
-        let formatting = format_section(app, ui);
+        // free-pdf-sdk: the selection's count and Format text belong to Edit text & images.
+        let formatting = offers(&app.profile, "edit.edit_text") && {
+            // Several objects selected: how many, and how to move them. Acrobat's panel has no idle hint.
+            let count =
+                app.active_ids().filter(|_| app.quick_tool == crate::QuickTool::EditText).map_or(0, |(i, _)| app.views[i].session.objects.count());
+            if count > 0 {
+                Text::new(crate::i18n::trn(crate::i18n::current(), count as u64, "{n} object selected", "{n} objects selected")).show(ui);
+                Text::new(tl!("Drag the selection to move it. Esc clears the selection.").to_string()).show(ui);
+            }
+            // Format text at the top while text is selected or being added.
+            format_section(app, ui)
+        };
 
         // The first section under the header needs no rule above it: the header already ends there.
         let modify = Section::fixed(tl!("Modify page").to_string());
@@ -73,7 +78,7 @@ pub(super) fn edit_panel(app: &mut PdfCraftApp, ui: &mut egui::Ui, g: &'static T
                 .iter()
                 .filter(|s| s.title == "Add content")
                 .flat_map(|s| s.items.iter())
-                .filter(|i| i.command != "edit.edit_text")
+                .filter(|i| i.command != "edit.edit_text" && item_shown(&app.profile, i))
                 .collect();
             let shown = if app.edit_more { content.len() } else { EDIT_CONTENT_SHOWN.min(content.len()) };
             for i in content.iter().take(shown) {
@@ -96,7 +101,7 @@ pub(super) fn edit_panel(app: &mut PdfCraftApp, ui: &mut egui::Ui, g: &'static T
         });
 
         Section::fixed(tl!("Other options").to_string()).show(ui, |ui, _| {
-            for other in EDIT_OTHER_TOOLS.iter().filter_map(|id| catalog::group(id)) {
+            for other in EDIT_OTHER_TOOLS.iter().filter(|id| app.shows_tool_group(id)).filter_map(|id| catalog::group(id)) {
                 if clicked(&tool_row(ui, other.icon, tl!(other.label), other.availability, false)) {
                     tool = Some(other.id);
                 }
@@ -119,7 +124,8 @@ pub(super) fn actions_menu(app: &PdfCraftApp, ui: &mut egui::Ui, opener: &egui::
         .iter()
         .enumerate()
         .filter_map(|(n, id)| {
-            let spec = pdfcraft_engine::commands::command(id)?;
+            // free-pdf-sdk: an action the profile refuses is left out.
+            let spec = pdfcraft_engine::commands::command(id).filter(|spec| offers(&app.profile, spec.id))?;
             // Add stays usable with no document open: it asks for a file first.
             let enabled = (n == 0 && app.active.is_none()) || app.command_enabled(spec);
             Some(Entry::new(n, Label::from(crate::i18n::menu_label(spec.id, spec.label))).enabled(enabled))

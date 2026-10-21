@@ -141,6 +141,8 @@ pub(crate) struct MenuOffers {
     pub remove_links: bool,
     /// The field menu's Properties… (`form.field.properties`).
     pub field_props: bool,
+    /// The picture menu's rows that run another command.
+    pub picture: crate::edit_text_ui::PictureOffers,
 }
 
 impl MenuOffers {
@@ -151,6 +153,7 @@ impl MenuOffers {
             link: profile.allows_id("edit.link"),
             remove_links: profile.allows_id("edit.remove_links"),
             field_props: profile.allows_id("form.field.properties"),
+            picture: crate::edit_text_ui::PictureOffers::of(profile),
         }
     }
 }
@@ -473,7 +476,9 @@ fn rows(ui: &mut egui::Ui, view: &mut DocView, cx: &PageMenuCx<'_>, menu_for: Op
         // Paste lands where the menu opened, on the picture's page: another page's point means nothing there.
         let at = view.session.comments.context_at.filter(|(page, _)| *page == sel.page).map(|(_, at)| at);
         let rotation = (view.view.rotation % 360 + cx.info.pages.get(sel.page).map_or(0, |p| p.rotation % 360)) % 360;
-        let menu = crate::edit_text_ui::PictureMenu { images: &images, page: sel.page, hit: sel.index, can_paste: cx.can_paste_image, at, rotation };
+        let offers = cx.offers.picture;
+        let menu =
+            crate::edit_text_ui::PictureMenu { images: &images, page: sel.page, hit: sel.index, can_paste: cx.can_paste_image, at, rotation, offers };
         pick.image = crate::edit_text_ui::picture_menu(ui, &mut view.session, &menu);
         return;
     }
