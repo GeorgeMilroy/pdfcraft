@@ -53,6 +53,18 @@ impl PropsTab {
         }
     }
 
+    /// free-pdf-sdk: every tab, in strip order.
+    pub const ALL: [Self; 7] = [Self::Description, Self::InitialView, Self::Security, Self::Fonts, Self::Custom, Self::Advanced, Self::SpaceAudit];
+
+    /// free-pdf-sdk: the command that opens this tab: Security is `protect.properties`, the others `file.properties`.
+    /// The dialog shows a tab only while the profile allows its command.
+    pub fn command(self) -> &'static str {
+        match self {
+            Self::Security => "protect.properties",
+            Self::Description | Self::InitialView | Self::Fonts | Self::Custom | Self::Advanced | Self::SpaceAudit => "file.properties",
+        }
+    }
+
     /// The tab at position `index` of the strip.
     pub fn from_index(index: usize) -> Option<Self> {
         Some(match index {
@@ -223,22 +235,69 @@ fn custom_row(file_listed: usize, editable: bool, listed: Vec<(String, String)>)
 }
 
 impl PdfCraftApp {
-    /// Opens Document Properties on `tab`, or shows `tab` when it is already open.
+    /// free-pdf-sdk: the tabs the profile lets Document Properties show, in strip order ([`PropsTab::command`]).
+    pub(crate) fn allowed_props_tabs(&self) -> Vec<PropsTab> {
+        PropsTab::ALL.into_iter().filter(|t| self.profile.allows_id(t.command())).collect()
+    }
+
+    /// free-pdf-sdk: builds the open Document Properties again ([`retab_properties`](Self::retab_properties)) when the
+    /// profile changed since it was built: its tabs, the security buttons and whether the fields can be edited all follow
+    /// the profile. The dialog host runs this before it draws too, so a profile a host sets after a frame's logic is drawn
+    /// in that frame.
+    pub(crate) fn follow_profile_in_properties(&mut self, ctx: &egui::Context) {
+        if self.props_profile.as_ref() != Some(&self.profile) && self.properties_fields().is_some() {
+            self.retab_properties(ctx);
+        }
+    }
+
+    /// Opens Document Properties on `tab`, or shows `tab` when it is already open. free-pdf-sdk: a tab whose command
+    /// the profile refuses doesn't open ([`PropsTab::command`]).
     pub(crate) fn open_properties(&mut self, ctx: &egui::Context, tab: PropsTab) {
-        match self.dialogs.get_mut_by_id::<HostedParamDialog>(properties_id()) {
-            Some(dialog) => {
-                dialog.set_tab(tab.index());
+        if !self.profile.allows_id(tab.command()) {
+            self.notify(tl!("Not allowed"));
+            return;
+        }
+        // free-pdf-sdk: an open dialog built under another profile takes the tabs and rows this one allows first.
+        self.follow_profile_in_properties(ctx);
+        let at = self.props_tabs.iter().position(|t| *t == tab);
+        match (self.dialogs.get_mut_by_id::<HostedParamDialog>(properties_id()), at) {
+            (Some(dialog), Some(at)) => {
+                dialog.set_tab(at);
                 if tab == PropsTab::SpaceAudit {
                     self.measure_space_audit();
                 }
             }
-            None => self.show_properties(ctx, tab),
+            _ => self.show_properties(ctx, tab),
         }
     }
 
-    /// Builds the dialog and its session from the live document and opens it, replacing an open one.
+    /// free-pdf-sdk: builds the open dialog again with the tabs the profile allows now (after it changed), on the tab
+    /// it showed or else the first, keeping what was typed in it and the session it was typed against.
+    pub(crate) fn retab_properties(&mut self, ctx: &egui::Context) {
+        let Some((typed, tab)) = self.properties_fields() else { return };
+        let session = self.props_session.take();
+        self.show_properties(ctx, tab);
+        if session.is_some() {
+            self.props_session = session;
+        }
+        let Some(opened) = self.dialogs.get_by_id::<HostedParamDialog>(properties_id()).map(|d| d.fields().clone()) else { return };
+        for (key, value) in typed.iter() {
+            if opened.get(key) != Some(value)
+                && let Ok(value) = serde_json::to_value(value)
+            {
+                // A row on a tab no longer shown refuses its value.
+                let _ = self.dialogs.set_json_field(ctx, properties_id(), key, value);
+            }
+        }
+    }
+
+    /// Builds the dialog and its session from the live document and opens it, replacing an open one. free-pdf-sdk: with
+    /// the tabs the profile allows, on `tab` or else the first of them.
     fn show_properties(&mut self, ctx: &egui::Context, tab: PropsTab) {
         let Some((_, id)) = self.active_ids() else { return };
+        let shown = self.allowed_props_tabs();
+        let at = shown.iter().position(|t| *t == tab).unwrap_or(0);
+        let Some(tab) = shown.get(at).copied() else { return };
         self.session.refresh_fonts(id);
         if tab == PropsTab::SpaceAudit {
             self.measure_space_audit();
@@ -246,16 +305,19 @@ impl PdfCraftApp {
         // Starts the measure, so it is built before the document is borrowed.
         let space = crate::optimize_ui::space_audit_param(self);
         let Some(doc) = self.session.get(id) else { return };
-        let (values, context, tabs) = (Values::read(doc), Context::read(doc), self.properties_tabs(doc, space));
+        let (values, context, tabs) = (Values::read(doc), Context::read(doc), self.properties_tabs(doc, space, &shown));
         let fields = values.to_fields();
         self.props_session = Some(EditSession::new(values, context));
         let dialog = HostedParamDialog::new(ctx, PROPERTIES_KEY, fields, move |fields| {
             PropertiesDialog::new(PROPERTIES_KEY, tl!("Document Properties").to_string(), tabs.clone(), Bind::bound(fields)).into_param_dialog()
         })
-        .tab(tab.index())
+        .tab(at)
         .held_ok();
         // PLAN: assumed `dialogs::host::open(app: &mut PdfCraftApp, dialog: impl StackDialog) -> DialogId` (pdf-hub-w2)
         crate::dialogs::host::open(self, dialog);
+        self.props_tabs = shown;
+        // free-pdf-sdk: `follow_profile_in_properties` compares the profile it was built under with the current one.
+        self.props_profile = Some(self.profile.clone());
     }
 
     /// Rebuilds the open dialog on the tab it shows, from the live document.
@@ -272,7 +334,8 @@ impl PdfCraftApp {
     /// The open dialog's values and the tab it shows.
     pub(crate) fn properties_fields(&self) -> Option<(DialogFields, PropsTab)> {
         let dialog = self.dialogs.get_by_id::<HostedParamDialog>(properties_id())?;
-        Some((dialog.fields().clone(), PropsTab::from_index(dialog.shown_tab())?))
+        // free-pdf-sdk: the strip holds the tabs the profile allowed (`props_tabs`).
+        Some((dialog.fields().clone(), self.props_tabs.get(dialog.shown_tab()).copied()?))
     }
 
     /// One pass of the dialog: answers its actions and OK, and keeps the session bound to the live document.
@@ -341,14 +404,14 @@ impl PdfCraftApp {
         }
     }
 
-    /// The seven tabs, in strip order, from `doc`.
-    fn properties_tabs(&self, doc: &Document, space: Param) -> Vec<PropertiesTab> {
+    /// The seven tabs, in strip order, from `doc`. free-pdf-sdk: only those in `shown`.
+    fn properties_tabs(&self, doc: &Document, space: Param, shown: &[PropsTab]) -> Vec<PropertiesTab> {
         // free-pdf-sdk: without content editing the fields only show; the security buttons are the profile's commands.
         let editable = doc.allows_modification() && self.profile.allows_feature(crate::features::Feature::EditContent);
         let allows = |id: &str| self.profile.allows_id(id);
         let tab = |title: &str, rows| PropertiesTab::new(tl!(title).to_string(), rows);
         let own = |tab: PropertiesTab| if editable { tab } else { tab.read_only(None) };
-        vec![
+        let all = [
             own(tab("Description", self.description_rows(doc))),
             own(tab("Initial View", initial_view_rows(doc))),
             tab("Security", security_rows(doc, &allows)),
@@ -356,7 +419,8 @@ impl PdfCraftApp {
             tab("Custom", vec![custom_row(doc.custom_info().len(), editable, doc.custom_info())]),
             tab("Advanced", self.advanced_rows(doc, editable)),
             tab("Space Audit", vec![PropertyRow::field(space)]),
-        ]
+        ];
+        PropsTab::ALL.into_iter().zip(all).filter(|(t, _)| shown.contains(t)).map(|(_, tab)| tab).collect()
     }
 
     fn description_rows(&self, doc: &Document) -> Vec<PropertyRow> {

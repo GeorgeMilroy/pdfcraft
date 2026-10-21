@@ -12,6 +12,9 @@ use crate::PdfCraftApp;
 /// stored on the pass its dialog finished and taken once, so a second pass routes nothing twice.
 pub(crate) fn run(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
+    // free-pdf-sdk: Document Properties is built again for a profile a host set after this frame's logic, so it is
+    // drawn with that profile at once (`enforce_profile` can only do it with a frame's `ctx`, which `set_profile` has not).
+    app.follow_profile_in_properties(&ctx);
     app.dialogs.run(ui);
     windows(app, ui);
     results(app, &ctx);

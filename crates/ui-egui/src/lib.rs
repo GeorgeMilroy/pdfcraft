@@ -559,6 +559,12 @@ pub struct PdfCraftApp {
     pub(crate) close_guard_dialog: Option<craft::ui::dialog::DialogId>,
     /// Original values and document revision for the editable Properties tabs.
     pub(crate) props_session: Option<properties_session::Draft>,
+    /// free-pdf-sdk: the tabs the open Document Properties shows, in strip order: those the profile allowed when it
+    /// was built ([`PropsTab::command`]).
+    pub(crate) props_tabs: Vec<PropsTab>,
+    /// free-pdf-sdk: the profile the open Document Properties was built under. Its tabs and rows follow a profile that
+    /// differs from it (`follow_profile_in_properties`).
+    pub(crate) props_profile: Option<profile::UiProfile>,
     /// Summarize Comments: sort order.
     pub summary_sort: pdfcraft_engine::SummarySort,
     /// The Summarize Comments dialog, while it is open.

@@ -1913,6 +1913,7 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
         custom_stamp,
         column_offered: app.profile.allows_id("edit.column_select"),
         comment_kinds: comments::KindGate::of(&app.profile),
+        measure_snap: app.profile.allows_id("measure.snap"),
     };
     let cx = PageBodyCx {
         doc,

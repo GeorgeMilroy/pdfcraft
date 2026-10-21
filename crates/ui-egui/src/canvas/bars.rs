@@ -63,8 +63,10 @@ pub(super) struct NoticeOffers {
     pub signatures: bool,
     /// JavaScript Console.
     pub console: bool,
-    /// Security settings and Details, which open Document Properties.
+    /// Details, which opens Document Properties.
     pub properties: bool,
+    /// Security settings, which opens Document Properties on its Security tab (`protect.properties`).
+    pub security: bool,
     /// Unlock… (the permissions password).
     pub unlock: bool,
 }
@@ -76,6 +78,7 @@ impl NoticeOffers {
             signatures: profile.shows_panel(crate::RightPanel::Signatures) && profile.allows_id("sign.panel"),
             console: profile.allows_id("tools.js_console"),
             properties: profile.allows_id("file.properties"),
+            security: profile.allows_id("protect.properties"),
             unlock: profile.allows_id("protect.unlock"),
         }
     }
@@ -266,7 +269,7 @@ pub(super) fn notices(
         notice = notice.action(NoticeAction::new(tl!("Unlock…").to_string()).default_action());
         results.push(Some(Notice::Unlock));
     }
-    if secured && offers.properties {
+    if secured && offers.security {
         notice = notice.action(NoticeAction::new(tl!("Security settings").to_string()));
         results.push(Some(Notice::Security));
     }

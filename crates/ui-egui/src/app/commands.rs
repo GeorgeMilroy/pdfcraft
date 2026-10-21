@@ -122,6 +122,11 @@ impl PdfCraftApp {
             self.form_preview = false;
         }
         self.close_refused_dialogs();
+        // Document Properties shows the tabs and rows the profile allows: a change builds it again, on a tab it still
+        // allows. Without a frame's `ctx` (a host setting the profile) the dialog host does it before it draws.
+        if let Some(ctx) = ctx {
+            self.follow_profile_in_properties(ctx);
+        }
         // A workspace whose tool group the profile hides gives way to All tools; leaving it puts its tool down, so
         // that waits for a frame's `ctx` too.
         if let Some(ctx) = ctx
@@ -205,7 +210,8 @@ impl PdfCraftApp {
         if self.hidden_draft.is_some() && refused(&["protect.remove_hidden"]) {
             self.hidden_draft = None;
         }
-        if self.sign_draft.is_some() && refused(&["sign.digital", "sign.certify"]) {
+        // Signing and certifying are separate commands: the one the draft is for must be allowed.
+        if self.sign_draft.as_ref().is_some_and(|d| refused(&[if d.certify.is_some() { "sign.certify" } else { "sign.digital" }])) {
             self.sign_draft = None;
         }
         if self.cert_viewer.is_some() && refused(&["sign.panel"]) {
@@ -219,7 +225,11 @@ impl PdfCraftApp {
         if refused(script) {
             self.js_dialog = None;
         }
-        if self.stamp_dialog.is_some() && refused(&["comment.stamp"]) {
+        // Create Custom Stamp adds to the library: the stamp command and the custom stamps part.
+        if let Some(id) = self.stamp_dialog.as_ref().map(|d| d.id)
+            && !self.manages_custom_stamps()
+        {
+            self.dialogs.close_by_id(id);
             self.stamp_dialog = None;
         }
     }
@@ -443,7 +453,8 @@ const SIGNATURE_COMMANDS: &[&str] = &["sign.fill.signature", "sign.fill.initials
 /// dialog. Empty for a dialog that answers what its opener started.
 fn keyed_dialog_commands(key: &str) -> &'static [&'static str] {
     match key {
-        // One dialog with tabs, the space audit's included: either command opens it.
+        // One dialog with tabs, the space audit's included: it stays while either command is allowed and shows the
+        // tabs of the commands allowed (free-pdf-sdk: `PropsTab::command`).
         crate::dialogs::properties::PROPERTIES_KEY => &["file.properties", "protect.properties"],
         "bookmarks-from-text-styles" => &["bookmark.from_text_styles"],
         "page-props" => &["page.properties"],

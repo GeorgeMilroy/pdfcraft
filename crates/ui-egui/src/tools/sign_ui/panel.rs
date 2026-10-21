@@ -101,12 +101,14 @@ enum Child {
     Buttons,
 }
 
-/// free-pdf-sdk: what the profile lets the panel offer: Validate all (`sign.validate`), signing, trusting and exporting
-/// (digital signatures), and opening a signed version (a new document tab: [`super::opens_tabs`]).
+/// free-pdf-sdk: what the profile lets the panel offer: Validate all (`sign.validate`), trusting and exporting
+/// (digital signatures), Sign this field… (approval signing, `sign.digital`, too), and opening a signed version (a new
+/// document tab: [`super::opens_tabs`]).
 #[derive(Clone, Copy)]
 pub(crate) struct Offers {
     validate: bool,
     manage: bool,
+    sign: bool,
     open_files: bool,
 }
 
@@ -116,6 +118,7 @@ impl Offers {
         Offers {
             validate: profile.allows_id("sign.validate"),
             manage: profile.allows_feature(Feature::DigitalSignatures),
+            sign: profile.allows_feature(Feature::DigitalSignatures) && profile.allows_id("sign.digital"),
             open_files: super::opens_tabs(profile),
         }
     }
@@ -124,7 +127,7 @@ impl Offers {
 /// The lines under the head of `s`, in the order they show.
 fn children(s: &SignatureInfo, offers: Offers) -> Vec<Child> {
     if !s.signed {
-        return if offers.manage { vec![Child::Sign] } else { Vec::new() };
+        return if offers.sign { vec![Child::Sign] } else { Vec::new() };
     }
     let mut lines = vec![Child::Status];
     // Each detail is a whole sentence of ours plus what the signature itself says; said in the

@@ -432,25 +432,27 @@ fn hiding(ids: &[&str]) -> UiProfile {
 
 #[test]
 fn a_dialog_stays_open_while_any_command_that_opens_it_is_allowed() {
-    // Properties: either command opens it, and its tabs switch inside it.
-    for hidden in ["protect.properties", "file.properties"] {
-        for tab in ["properties", "security"] {
-            let mut h = harness(hiding(&[hidden]));
-            h.set_option("dialog", tab).unwrap();
-            h.run_steps(3);
-            assert!(crate::support::dialog_open(&h), "{tab} closed with {hidden} hidden");
-        }
+    // Properties: each tab is its command's (Security protect.properties, the others file.properties): a request for
+    // a refused tab is refused, and the dialog opens on the others.
+    for (hidden, kept, refused) in [("protect.properties", "properties", "security"), ("file.properties", "security", "properties")] {
+        let mut h = harness(hiding(&[hidden]));
+        assert!(h.set_option("dialog", refused).is_err(), "{refused} with {hidden} hidden");
+        h.set_option("dialog", kept).unwrap();
+        h.run_steps(3);
+        assert!(crate::support::dialog_open(&h), "{kept} closed with {hidden} hidden");
     }
-    // Properties, the signature pad (the signature or the initials, placed or changed) and signing (digital or
-    // certifying) each close when none of their commands is allowed any more.
-    let cases: [(&str, &[&str], &[&str]); 3] = [
+    // Properties and the signature pad (the signature or the initials, placed or changed) each close when none of
+    // their commands is allowed any more; signing when the command its draft is for (approval or certifying) is
+    // refused.
+    let cases: [(&str, &[&str], &[&str]); 4] = [
         ("security", &["file.properties"], &["file.properties", "protect.properties"]),
         (
             "signature",
             &["sign.fill.signature"],
             &["sign.fill.signature", "sign.fill.initials", "sign.fill.signature.change", "sign.fill.initials.change"],
         ),
-        ("sign", &["sign.digital"], &["sign.digital", "sign.certify"]),
+        ("sign", &["sign.certify"], &["sign.digital"]),
+        ("certify", &["sign.digital"], &["sign.certify"]),
     ];
     let open = |h: &Harness<'_, PdfCraftApp>| crate::support::dialog_open(h) || h.state().sign_draft.is_some();
     for (name, some, all) in cases {

@@ -117,6 +117,9 @@ pub(crate) struct PageToolCx<'a> {
     pub(crate) column_offered: bool,
     /// free-pdf-sdk: the comment kinds the profile lets change; the others stay put.
     pub(crate) comment_kinds: comments::KindGate,
+    /// free-pdf-sdk: the profile allows snapping to the drawing (`measure.snap`); refused, a measurement takes the
+    /// point where the pointer is.
+    pub(crate) measure_snap: bool,
 }
 
 impl<'a> PageToolCx<'a> {
@@ -368,7 +371,9 @@ pub(crate) fn page_tool<'a>(
             session.marquee_zoom.options = options;
             Arm::MarqueeZoom(&mut session.marquee_zoom)
         }
-        QuickTool::Measure(t) => Arm::Measure(MeasureTool::new(&mut session.measure, cx.doc, map, t, cx.units, cx.author, cx.host, cx.wake.clone())),
+        QuickTool::Measure(t) => Arm::Measure(
+            MeasureTool::new(&mut session.measure, cx.doc, map, t, cx.units, cx.author, cx.host, cx.wake.clone()).snapping(cx.measure_snap),
+        ),
         QuickTool::Crop => Arm::Crop(CropTool::new(cx.can_crop, &mut session.box_drag, cx.pages, cx.rotation, size)),
         QuickTool::EnhanceCamera => Arm::Camera(CameraTool::new(cx.can_modify, cx.pages, press)),
         // A Fill & Sign tool runs the comments tool over its placing: its own marks already placed are picked up,

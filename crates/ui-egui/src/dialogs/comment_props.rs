@@ -332,6 +332,7 @@ impl PdfCraftApp {
     /// Attach file: ask for a file and attach it at `at`, on the document the pick started on.
     pub fn attach_file_comment(&mut self, page: usize, at: [f64; 2]) {
         if !self.profile.allows_id("comment.attach") {
+            self.notify(tl!("Not allowed"));
             return;
         }
         let target = self.pick_target(self.active_ids().map(|(_, id)| id));
@@ -377,6 +378,7 @@ impl PdfCraftApp {
     /// opacity and line width.
     pub fn make_comment_default(&mut self, page: usize, index: usize) {
         if !self.may_change_comment(page, index) {
+            self.notify(tl!("Not allowed"));
             return;
         }
         let Some(p) = self.active_ids().and_then(|(_, id)| self.session.get(id)).and_then(|doc| doc.comment_props(page, index)) else { return };
@@ -470,6 +472,7 @@ impl PdfCraftApp {
     /// is one of several selected comments, the changes go to all of them.
     pub fn open_comment_props(&mut self, ctx: &egui::Context, page: usize, index: usize) {
         if !self.may_change_comment(page, index) {
+            self.notify(tl!("Not allowed"));
             return;
         }
         let Some((i, id)) = self.active_ids() else { return };

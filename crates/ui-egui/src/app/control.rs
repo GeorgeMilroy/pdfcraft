@@ -600,8 +600,9 @@ impl PdfCraftApp {
 /// Empty for `none` and for a comment's properties (gated where the comment is chosen).
 fn dialog_commands(name: &str) -> &'static [&'static str] {
     match name {
-        // One dialog with tabs: either command opens it.
-        "properties" | "security" | "fonts" | "custom" | "advanced" | "space-audit" => &["file.properties", "protect.properties"],
+        // One dialog with tabs, each its command's (`PropsTab::command`).
+        "security" => &["protect.properties"],
+        "properties" | "fonts" | "custom" | "advanced" | "space-audit" => &["file.properties"],
         "shortcuts" => &["help.shortcuts"],
         "split" => &["page.split"],
         "protect" => &["protect.password"],

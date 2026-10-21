@@ -420,6 +420,7 @@ impl PdfCraftApp {
     /// Save the dialog's stamp in the library and choose it.
     fn save_custom_stamp(&mut self, d: CreateStampDialog, fields: &DialogFields) {
         if !self.manages_custom_stamps() {
+            self.notify(tl!("Not allowed"));
             return;
         }
         let text = |key: &str| fields.text(key).unwrap_or_default().trim().to_string();

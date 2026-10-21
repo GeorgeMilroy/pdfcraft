@@ -429,6 +429,9 @@ impl PdfCraftApp {
             close_guard: None,
             close_guard_dialog: None,
             props_session: None,
+            props_tabs: Vec::new(),
+            // free-pdf-sdk: no Document Properties has been built yet.
+            props_profile: None,
             summary_sort: Default::default(),
             summarize_dialog: None,
             sign_draft: None,
