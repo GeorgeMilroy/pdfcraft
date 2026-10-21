@@ -163,7 +163,9 @@ impl PdfCraftApp {
                         && self.views[i].session.comments.primary().is_some()
                     {
                         let info = doc.info.clone();
-                        if let Some(edit) = crate::comments::delete_selected(&mut self.views[i].session.comments, &info) {
+                        if let Some(edit) =
+                            crate::comments::delete_selected(&mut self.views[i].session.comments, &info, crate::comments::KindGate::of(&self.profile))
+                        {
                             self.apply_edit(ctx, edit);
                         }
                     }

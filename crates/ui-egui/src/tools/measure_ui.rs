@@ -587,6 +587,19 @@ fn page_unit_of_kind(kind: UnitKind) -> Option<PageUnit> {
     PageUnit::ALL.into_iter().find(|u| unit_kind(*u) == kind)
 }
 
+/// free-pdf-sdk: the Measure picker with the tools `allows` (with none it draws nothing); the tool picked, when it
+/// isn't `current`.
+fn pick_tool(ui: &mut egui::Ui, current: Option<Tool>, allows: impl Fn(Tool) -> bool) -> Option<Tool> {
+    let tools: Vec<Entry<Tool>> = [(Tool::Distance, tl!("Distance")), (Tool::Perimeter, tl!("Perimeter")), (Tool::Area, tl!("Area"))]
+        .into_iter()
+        .filter(|(t, _)| allows(*t))
+        .map(|(t, label)| Entry::new(t, label))
+        .collect();
+    let first = tools.first().and_then(Entry::value).copied()?;
+    let picked = Segmented::new(tl!("Measure"), Bind::given(current.unwrap_or(first)), &tools).show(ui);
+    picked.value().copied().filter(|t| Some(*t) != current)
+}
+
 /// Draw the measurement panel: tool selection, scale calibration, snapping and the current reading.
 pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let Some((index, id)) = app.active_ids() else {
@@ -597,14 +610,11 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         QuickTool::Measure(t) => Some(t),
         _ => None,
     };
-    let mut tool = None;
-    let tools = [Entry::new(Tool::Distance, tl!("Distance")), Entry::new(Tool::Perimeter, tl!("Perimeter")), Entry::new(Tool::Area, tl!("Area"))];
-    let picked = Segmented::new(tl!("Measure"), Bind::given(current.unwrap_or(Tool::Distance)), &tools).show(ui);
-    if let Some(t) = picked.value().copied()
-        && Some(t) != current
-    {
-        tool = Some(t);
-    }
+    // free-pdf-sdk: what the profile lets the panel offer: each tool its command, the drawing scale, snapping and the
+    // export theirs.
+    let allows = |t: Tool| QuickTool::Measure(t).command().is_none_or(|id| app.profile.allows_id(id));
+    let (scales, snaps, exports) = (allows(Tool::Calibrate), app.profile.allows_id("measure.snap"), app.profile.allows_id("measure.export"));
+    let mut tool = pick_tool(ui, current, allows);
     let Some(doc) = app.session.get(id) else { return };
     let units = app.units;
     let page = app.views[index].current();
@@ -644,85 +654,93 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     Field::new(tl!("Label")).id_salt("measure-label").show(ui, |ui, _| {
         TextField::new(tl!("Label"), Bind::bound(&mut state.label)).show(ui);
     });
-    Checkbox::new(Bind::bound(&mut state.snap_enabled)).label(tl!("Snap to drawing")).show(ui);
-    if state.snap_enabled {
+    if snaps {
+        Checkbox::new(Bind::bound(&mut state.snap_enabled)).label(tl!("Snap to drawing")).show(ui);
+    }
+    if snaps && state.snap_enabled {
         Checkbox::new(Bind::bound(&mut state.snaps.endpoints)).label(tl!("Endpoints")).show(ui);
         Checkbox::new(Bind::bound(&mut state.snaps.midpoints)).label(tl!("Midpoints")).show(ui);
         Checkbox::new(Bind::bound(&mut state.snaps.intersections)).label(tl!("Intersections")).show(ui);
         Checkbox::new(Bind::bound(&mut state.snaps.paths)).label(tl!("Paths")).show(ui);
         SliderField::new(tl!("Sensitivity"), Bind::bound(&mut state.sensitivity), 1.0..=20.0).show(ui);
     }
+    // free-pdf-sdk: the drawing scale, its calibration and Apply scale set a scale (measure.scale).
     // "1:N" fills the fields below and applies at once, as does picking a common scale.
     let mut chosen = None;
-    let fields = scale_fields(state);
-    let before = state.ratio_text.clone();
-    let ratio_text = &mut state.ratio_text;
-    let typed = Field::new(tl!("Drawing scale"))
-        .id_salt("measure-ratio")
-        .show(ui, |ui, _| TextField::new(tl!("Scale"), Bind::bound(ratio_text)).submits().show(ui));
-    state.ratio_dirty |= state.ratio_text != before;
-    if typed.inner.as_ref().is_some_and(|t| t.submitted || t.response.lost_focus()) && std::mem::take(&mut state.ratio_dirty) {
-        match parse_ratio(&state.ratio_text) {
-            Some(n) => chosen = Some(n),
-            None => state.error = Some(tl!("Enter a scale such as 1:50.").into()),
-        }
-    }
-    let ratios: Vec<Entry<String>> = RATIOS.iter().map(|&n| Entry::new(format_ratio(n), format_ratio(n))).collect();
-    let common = Field::new(tl!("Common scales"))
-        .id_salt("measure-common")
-        .show(ui, |ui, _| Select::new(tl!("Common scales"), Bind::given(state.ratio_text.clone()), &ratios).show(ui));
-    if let Some(text) = common.inner.as_ref().and_then(|c| c.value())
-        && let Some(n) = parse_ratio(text)
-        && *text != state.ratio_text
-    {
-        chosen = Some(n);
-    }
-    let page_unit = page_unit_of(state.page_unit, &state.unit, units);
-    let unit_entries: Vec<Entry<UnitKind>> = PageUnit::ALL.iter().map(|&u| Entry::new(unit_kind(u), u.label())).collect();
-    let mut drawing = Some(state.drawing_points);
-    let mut picked_unit = unit_kind(page_unit);
-    Field::new(tl!("Page length")).id_salt("measure-page-length").show(ui, |ui, _| {
-        UnitSelect::new(tl!("Page length"), Bind::bound(&mut drawing), Bind::bound(&mut picked_unit), &unit_entries).range(0.000001..=1e9).show(ui);
-    });
-    state.drawing_points = drawing.unwrap_or(state.drawing_points);
-    if picked_unit != unit_kind(page_unit) {
-        state.page_unit = page_unit_of_kind(picked_unit);
-    }
-    let mut real = Some(state.real_distance);
-    Field::new(tl!("Real distance")).id_salt("measure-real").show(ui, |ui, _| {
-        NumberField::new(tl!("Real distance"), Bind::bound(&mut real)).range(0.000001..=1e9).show(ui);
-    });
-    state.real_distance = real.unwrap_or(state.real_distance);
-    Field::new(tl!("Unit")).id_salt("measure-unit").show(ui, |ui, _| {
-        TextField::new(tl!("Unit"), Bind::bound(&mut state.unit)).show(ui);
-    });
-    let mut precision = Some(f64::from(state.precision));
-    Field::new(tl!("Decimals")).id_salt("measure-decimals").show(ui, |ui, _| {
-        NumberField::new(tl!("Decimals"), Bind::bound(&mut precision)).range(0.0..=6.0).step(1.0).show(ui);
-    });
-    state.precision = precision.map_or(state.precision, |p| p.round().clamp(0.0, 6.0) as u8);
-    // A hand edit of the fields leaves the 1:N field showing the old ratio: say the new one.
-    if scale_fields(state) != fields {
-        sync_ratio_text(state, units);
-    }
-    if Button::new(tl!("Calibrate from two points")).show(ui).clicked() {
-        tool = Some(Tool::Calibrate);
-    }
-    Checkbox::new(Bind::bound(&mut state.whole_page)).label(tl!("Entire page")).show(ui);
-    if !state.whole_page {
-        Notice::new(Tone::Neutral, tl!("Viewport rectangle in page points (x, y, width, height)")).show(ui);
-        for (i, name) in [tl!("X"), tl!("Y"), tl!("Width"), tl!("Height")].into_iter().enumerate() {
-            if let Some(v) = state.rect.get_mut(i) {
-                let mut value = Some(*v);
-                NumberField::new(name, Bind::bound(&mut value)).range(0.0..=1e9).show(ui);
-                *v = value.unwrap_or(*v);
+    let mut apply = false;
+    if scales {
+        let fields = scale_fields(state);
+        let before = state.ratio_text.clone();
+        let ratio_text = &mut state.ratio_text;
+        let typed = Field::new(tl!("Drawing scale"))
+            .id_salt("measure-ratio")
+            .show(ui, |ui, _| TextField::new(tl!("Scale"), Bind::bound(ratio_text)).submits().show(ui));
+        state.ratio_dirty |= state.ratio_text != before;
+        if typed.inner.as_ref().is_some_and(|t| t.submitted || t.response.lost_focus()) && std::mem::take(&mut state.ratio_dirty) {
+            match parse_ratio(&state.ratio_text) {
+                Some(n) => chosen = Some(n),
+                None => state.error = Some(tl!("Enter a scale such as 1:50.").into()),
             }
         }
+        let ratios: Vec<Entry<String>> = RATIOS.iter().map(|&n| Entry::new(format_ratio(n), format_ratio(n))).collect();
+        let common = Field::new(tl!("Common scales"))
+            .id_salt("measure-common")
+            .show(ui, |ui, _| Select::new(tl!("Common scales"), Bind::given(state.ratio_text.clone()), &ratios).show(ui));
+        if let Some(text) = common.inner.as_ref().and_then(|c| c.value())
+            && let Some(n) = parse_ratio(text)
+            && *text != state.ratio_text
+        {
+            chosen = Some(n);
+        }
+        let page_unit = page_unit_of(state.page_unit, &state.unit, units);
+        let unit_entries: Vec<Entry<UnitKind>> = PageUnit::ALL.iter().map(|&u| Entry::new(unit_kind(u), u.label())).collect();
+        let mut drawing = Some(state.drawing_points);
+        let mut picked_unit = unit_kind(page_unit);
+        Field::new(tl!("Page length")).id_salt("measure-page-length").show(ui, |ui, _| {
+            UnitSelect::new(tl!("Page length"), Bind::bound(&mut drawing), Bind::bound(&mut picked_unit), &unit_entries)
+                .range(0.000001..=1e9)
+                .show(ui);
+        });
+        state.drawing_points = drawing.unwrap_or(state.drawing_points);
+        if picked_unit != unit_kind(page_unit) {
+            state.page_unit = page_unit_of_kind(picked_unit);
+        }
+        let mut real = Some(state.real_distance);
+        Field::new(tl!("Real distance")).id_salt("measure-real").show(ui, |ui, _| {
+            NumberField::new(tl!("Real distance"), Bind::bound(&mut real)).range(0.000001..=1e9).show(ui);
+        });
+        state.real_distance = real.unwrap_or(state.real_distance);
+        Field::new(tl!("Unit")).id_salt("measure-unit").show(ui, |ui, _| {
+            TextField::new(tl!("Unit"), Bind::bound(&mut state.unit)).show(ui);
+        });
+        let mut precision = Some(f64::from(state.precision));
+        Field::new(tl!("Decimals")).id_salt("measure-decimals").show(ui, |ui, _| {
+            NumberField::new(tl!("Decimals"), Bind::bound(&mut precision)).range(0.0..=6.0).step(1.0).show(ui);
+        });
+        state.precision = precision.map_or(state.precision, |p| p.round().clamp(0.0, 6.0) as u8);
+        // A hand edit of the fields leaves the 1:N field showing the old ratio: say the new one.
+        if scale_fields(state) != fields {
+            sync_ratio_text(state, units);
+        }
+        if Button::new(tl!("Calibrate from two points")).show(ui).clicked() {
+            tool = Some(Tool::Calibrate);
+        }
+        Checkbox::new(Bind::bound(&mut state.whole_page)).label(tl!("Entire page")).show(ui);
+        if !state.whole_page {
+            Notice::new(Tone::Neutral, tl!("Viewport rectangle in page points (x, y, width, height)")).show(ui);
+            for (i, name) in [tl!("X"), tl!("Y"), tl!("Width"), tl!("Height")].into_iter().enumerate() {
+                if let Some(v) = state.rect.get_mut(i) {
+                    let mut value = Some(*v);
+                    NumberField::new(name, Bind::bound(&mut value)).range(0.0..=1e9).show(ui);
+                    *v = value.unwrap_or(*v);
+                }
+            }
+        }
+        Field::new(tl!("Viewport")).id_salt("measure-viewport").show(ui, |ui, _| {
+            TextField::new(tl!("Viewport"), Bind::bound(&mut state.name)).show(ui);
+        });
+        apply = Button::new(tl!("Apply scale")).enabled(doc.allows_annotation()).show(ui).clicked();
     }
-    Field::new(tl!("Viewport")).id_salt("measure-viewport").show(ui, |ui, _| {
-        TextField::new(tl!("Viewport"), Bind::bound(&mut state.name)).show(ui);
-    });
-    let apply = Button::new(tl!("Apply scale")).enabled(doc.allows_annotation()).show(ui).clicked();
     if let Some(error) = &state.error {
         Notice::new(Tone::Bad, error.clone()).show(ui);
     }
@@ -775,7 +793,7 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             Notice::new(Tone::Bad, e.clone()).show(ui);
         }
     }
-    let export = Button::new(tl!("Export measurements as CSV")).show(ui).clicked();
+    let export = exports && Button::new(tl!("Export measurements as CSV")).show(ui).clicked();
     if let Some(n) = chosen
         && set_ratio(state, n)
     {
@@ -813,7 +831,8 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         app.views[index].session.measure.scale = Some(scale);
         app.quick_tool = QuickTool::Select;
     }
-    if let Some(tool) = tool {
+    // Only a tool the profile allows is armed (the panel draws no control for the others).
+    if let Some(tool) = tool.filter(|t| QuickTool::Measure(*t).command().is_none_or(|id| app.profile.allows_id(id))) {
         app.views[index].session.measure.cancel();
         app.quick_tool = QuickTool::Measure(tool);
     }

@@ -1144,7 +1144,15 @@ fn route_press(
             && let Some(page) = body.pages.iter().find(|placed| placed.rect.contains(start.origin)).map(|placed| placed.page)
             && let Some(xf) = session.page_xform(page, geo)
         {
-            let page_cx = comments::PageCx { page, xf: &xf, info: cx.info, prefs: cx.prefs, allowed: cx.allowed, hidden: cx.comments_hidden };
+            let page_cx = comments::PageCx {
+                page,
+                xf: &xf,
+                info: cx.info,
+                prefs: cx.prefs,
+                allowed: cx.allowed,
+                kinds: cx.tools.comment_kinds,
+                hidden: cx.comments_hidden,
+            };
             let tool_takes_it = match cx.tool {
                 QuickTool::AddText => cx.can_modify,
                 QuickTool::Link => cx.can_modify && matches!(press.owner, Owner::Link { .. } | Owner::TextLink { .. }),
@@ -1208,8 +1216,15 @@ fn route_press(
         }
         Owner::Comment { .. } => {
             if let Some(xf) = session.page_xform(press.page, geo) {
-                let page_cx =
-                    comments::PageCx { page: press.page, xf: &xf, info: cx.info, prefs: cx.prefs, allowed: cx.allowed, hidden: cx.comments_hidden };
+                let page_cx = comments::PageCx {
+                    page: press.page,
+                    xf: &xf,
+                    info: cx.info,
+                    prefs: cx.prefs,
+                    allowed: cx.allowed,
+                    kinds: cx.tools.comment_kinds,
+                    hidden: cx.comments_hidden,
+                };
                 let words = Env::of(ui).words::<AnnotateWords>();
                 let map = comments::PageMap::new(cx.info, body.pages, cx.rotation, body.view);
                 comments::part_pressed(&mut session.comments, press, &page_cx, &map, cx.tool, &words);
@@ -1268,7 +1283,15 @@ fn background_context(ui: &egui::Ui, session: &mut PageSession, cx: &PageBodyCx<
         }
         return;
     };
-    let page_cx = comments::PageCx { page, xf: &xf, info: cx.info, prefs: cx.prefs, allowed: cx.allowed, hidden: cx.comments_hidden };
+    let page_cx = comments::PageCx {
+        page,
+        xf: &xf,
+        info: cx.info,
+        prefs: cx.prefs,
+        allowed: cx.allowed,
+        kinds: cx.tools.comment_kinds,
+        hidden: cx.comments_hidden,
+    };
     let comment = if tool_takes_it {
         comments::context_anchor(&page_cx, &mut session.comments, at);
         None
@@ -1386,7 +1409,7 @@ fn page_before(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallb
         // The comment gestures the run finished: each committed one is an engine edit, one undo step per drag.
         let map = comments::PageMap::new(cx.info, body.pages, cx.rotation, body.view);
         let now = ui.input(|i| i.time);
-        if let Some(edit) = comments::take_edits(&mut session.comments, &map, cx.info, cx.prefs, now) {
+        if let Some(edit) = comments::take_edits(&mut session.comments, &map, cx.info, cx.prefs, now, cx.tools.comment_kinds) {
             session.pending_edit = Some(edit);
         }
         finish.apply(fill, area_mark, session, &tool_cx);
@@ -1542,8 +1565,15 @@ fn page_body(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallbac
         for placed in body.pages {
             let size = cx.sizes.get(placed.page).copied().unwrap_or_default();
             let xf = PageXform::of(placed, cx.rotation, size);
-            let pcx =
-                comments::PageCx { page: placed.page, xf: &xf, info: cx.info, prefs: cx.prefs, allowed: cx.allowed, hidden: cx.comments_hidden };
+            let pcx = comments::PageCx {
+                page: placed.page,
+                xf: &xf,
+                info: cx.info,
+                prefs: cx.prefs,
+                allowed: cx.allowed,
+                kinds: cx.tools.comment_kinds,
+                hidden: cx.comments_hidden,
+            };
             signature_drag::DragLayer::new(&session.signature_drag, &pcx, &map, cx.tool, &session.comments, session.pending_edit.as_ref())
                 .show_at(ui, body.rect);
         }
@@ -1555,7 +1585,7 @@ fn page_body(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallbac
         let map = comments::PageMap::new(cx.info, body.pages, cx.rotation, body.view);
         let pick = (map.doc_len(env.hit_reach()), map.doc_len(env.tokens.size.icon.md));
         let pointer = ui.input(|i| i.pointer.hover_pos().filter(|_| !i.pointer.any_down()));
-        let hover = comments::Hover { pointer, redact: cx.redact_hover, pick, allowed: cx.allowed };
+        let hover = comments::Hover { pointer, redact: cx.redact_hover, pick, allowed: cx.allowed, kinds: cx.tools.comment_kinds };
         comments::show(ui, body, session, cx.rotation, cx.info, cx.prefs, cx.tool, hover);
     }
     if cx.calc_order {
@@ -1882,6 +1912,7 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
         by_line: &by_line,
         custom_stamp,
         column_offered: app.profile.allows_id("edit.column_select"),
+        comment_kinds: comments::KindGate::of(&app.profile),
     };
     let cx = PageBodyCx {
         doc,
@@ -2056,7 +2087,16 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
     if let Some(e) = crate::comments::composer(ui, view, info, &app.comment_prefs) {
         view.session.pending_edit = Some(e);
     }
-    let popups = crate::comments::note_popups(ui, view, info, &app.comment_prefs, doc.comments_hidden(), allowed, body_out.hovered_comment);
+    let popups = crate::comments::note_popups(
+        ui,
+        view,
+        info,
+        &app.comment_prefs,
+        doc.comments_hidden(),
+        allowed,
+        comments::KindGate::of(&app.profile),
+        body_out.hovered_comment,
+    );
     if let Some(e) = popups {
         let session = &mut view.session;
         // A click on the composer's Post also takes the focus from a pop-up's box, saving what
@@ -2100,7 +2140,13 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
                 doc,
                 info,
                 prefs: &app.comment_prefs,
-                rights: comments::MenuRights { allowed, can_modify, can_paste: app.comment_clipboard.is_some() },
+                rights: comments::MenuRights {
+                    profile: &app.profile,
+                    allowed,
+                    can_modify,
+                    can_paste: app.comment_clipboard.is_some(),
+                    can_copy: doc.allows_copying(),
+                },
                 recent: &app.recent_colours,
                 tool,
                 preparing,
@@ -2119,7 +2165,8 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
     let mut image_action = pick.image;
     match pick.canvas {
         Some(comments::CanvasAction::Edit(e)) => app.views[index].session.pending_edit = Some(*e),
-        Some(comments::CanvasAction::OpenComments) => {
+        // free-pdf-sdk: only a Comments panel the profile shows, as choose_right_panel refuses another.
+        Some(comments::CanvasAction::OpenComments) if app.profile.shows_panel(RightPanel::Comments) => {
             app.comments_panel_closed = false;
             crate::side_panels::set_panel_visible(app, RightPanel::Comments.into(), true);
         }
@@ -2140,7 +2187,7 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
         }
         Some(comments::CanvasAction::CopyImage(p, i)) => image_action = Some(crate::edit_text_ui::ImageAction::Copy(p, i)),
         Some(comments::CanvasAction::CopyImageFile(p, i)) => image_action = Some(crate::edit_text_ui::ImageAction::CopyFile(p, i)),
-        None => {}
+        Some(comments::CanvasAction::OpenComments) | None => {}
     }
     if let Some(why) = refused {
         app.notify_error(why);

@@ -49,14 +49,15 @@ pub fn panel_body(app: &mut PdfCraftApp, ui: &mut egui::Ui, cx: &mut BodyCx<'_>,
         let a11y = &mut app.a11y;
         let tags_state = &mut app.tags_state;
         let compare = &app.compare;
-        let comment_allowed = doc.allows_annotation();
+        // free-pdf-sdk: what the profile lets the Comments panel offer; the document's permissions grey the rest.
+        let comment_gate = crate::comments::MenuGate { profile: &app.profile, allowed: doc.allows_annotation(), can_copy: doc.allows_copying() };
         // free-pdf-sdk: what the profile lets the panels offer.
         let sig_offers = crate::sign_ui::PanelOffers::of(&app.profile);
         let a11y_offers = crate::a11y_ui::PanelOffers::of(&app.profile);
         let fix = a11y_offers.fix;
         match panel {
             RightPanel::Comments => {
-                if let Some(e) = crate::comments_panel::show(ui, doc, view, prefs, comment_allowed, &mut result.nav) {
+                if let Some(e) = crate::comments_panel::show(ui, doc, view, prefs, comment_gate, &mut result.nav) {
                     result.edit = Some(e);
                 }
             }

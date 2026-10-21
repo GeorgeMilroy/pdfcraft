@@ -10,10 +10,12 @@ use craft::ui::style::DataColor;
 
 /// The Pages panel's tools menu rows: insert a blank page or pages from a file, rotate, extract and delete. Each
 /// runs its command on the selected pages (the current page when none is), so it does what Pages ▸ … does.
-pub(super) fn tools_menu(_app: &PdfCraftApp) -> Vec<PanelRow> {
+/// free-pdf-sdk: only the rows the profile allows, and no menu when it allows none of them.
+pub(super) fn tools_menu(app: &PdfCraftApp) -> Vec<PanelRow> {
     // The commands are enabled by the catalog's own gate (`doc.allows_assembly()`, no dialog).
     ["page.insert_blank", "page.insert", "page.rotate_ccw", "page.rotate", "page.extract", "page.delete"]
         .into_iter()
+        .filter(|id| app.profile.allows_id(id))
         .map(|id| PanelRow::Command(CommandRef::new(id)))
         .collect()
 }

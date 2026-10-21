@@ -53,8 +53,12 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui, cx: &mut BodyCx<'_>
     let Some((_, id)) = app.active_ids() else { return result };
     let Some(doc) = app.session.get(id) else { return result };
     let info = &doc.info;
-    let attachable = doc.allows_modification() && doc.read_only_reason.is_none();
-    if attachable && Button::new(tl!("Attach a file…").to_string()).show(ui).clicked() {
+    // free-pdf-sdk: attaching, describing and deleting change the document's content (EditContent); saving and
+    // opening an attachment are each allowed on their own (`attachment_offers`).
+    let attachable = doc.allows_modification() && doc.read_only_reason.is_none() && app.profile.allows_feature(crate::features::Feature::EditContent);
+    let (save_on, open_on) = crate::comments::attachment_offers(&app.profile);
+    let opens = |a: &pdfcraft_render::Attachment| open_on && is_pdf(a);
+    if attachable && app.profile.allows_id("edit.attach") && Button::new(tl!("Attach a file…").to_string()).show(ui).clicked() {
         result.command = Some("edit.attach");
     }
     if info.attachments.is_empty() {
@@ -81,12 +85,11 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui, cx: &mut BodyCx<'_>
         &Attached(info.attachments.len()),
         &mut |key, _| {
             let Some(a) = info.attachments.get(*key) else { return ListRow::new("") };
-            let mut row = ListRow::new(a.name.clone()).icon(IconSpec::svg(IconId::new("paperclip"))).detail(detail(a)).trailing_part(
-                SAVE,
-                TrailingFace::Icon(IconSpec::svg(IconId::new("file-down"))),
-                tl!("Save attachment…").to_string(),
-            );
-            if is_pdf(a) {
+            let mut row = ListRow::new(a.name.clone()).icon(IconSpec::svg(IconId::new("paperclip"))).detail(detail(a));
+            if save_on {
+                row = row.trailing_part(SAVE, TrailingFace::Icon(IconSpec::svg(IconId::new("file-down"))), tl!("Save attachment…").to_string());
+            }
+            if opens(a) {
                 row = row.trailing_part(OPEN, TrailingFace::Icon(IconSpec::svg(IconId::new("file-input"))), tl!("Open in a new tab").to_string());
             }
             if deletable(a).is_some() {
@@ -102,15 +105,17 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui, cx: &mut BodyCx<'_>
     for event in &out.events {
         match event {
             CollectionEvent::Activate(ai) => {
-                if let Some(a) = info.attachments.get(*ai) {
+                if let Some(a) = info.attachments.get(*ai)
+                    && (if is_pdf(a) { open_on } else { save_on })
+                {
                     result.attachment = Some((*ai, is_pdf(a)));
                 }
             }
             CollectionEvent::Item(ai, RowEvent::Trailing { part, .. }) => {
                 let Some(a) = info.attachments.get(*ai) else { continue };
-                if *part == SAVE {
+                if *part == SAVE && save_on {
                     result.attachment = Some((*ai, false));
-                } else if *part == OPEN {
+                } else if *part == OPEN && opens(a) {
                     result.attachment = Some((*ai, true));
                 } else if *part == DELETE
                     && let Some(key) = deletable(a)
@@ -131,15 +136,19 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui, cx: &mut BodyCx<'_>
     {
         let key = deletable(a);
         let mut entries = Vec::new();
-        if is_pdf(a) {
+        if opens(a) {
             entries.push(Entry::new(MENU_OPEN, tl!("Open in a new tab").to_string()));
         }
-        entries.push(Entry::new(MENU_SAVE, tl!("Save attachment…").to_string()));
+        if save_on {
+            entries.push(Entry::new(MENU_SAVE, tl!("Save attachment…").to_string()));
+        }
         if key.is_some() {
             entries.push(Entry::new(MENU_DESCRIBE, tl!("Edit description").to_string()));
             entries.push(Entry::new(MENU_DELETE, tl!("Delete attachment").to_string()));
         }
-        match Menu::context(tl!("Attachment").to_string(), &out.response).pick(ui, &entries).picked {
+        // free-pdf-sdk: no menu when the profile leaves it nothing.
+        let picked = if entries.is_empty() { None } else { Menu::context(tl!("Attachment").to_string(), &out.response).pick(ui, &entries).picked };
+        match picked {
             Some(MENU_OPEN) => result.attachment = Some((ai, true)),
             Some(MENU_SAVE) => result.attachment = Some((ai, false)),
             Some(MENU_DESCRIBE) => {

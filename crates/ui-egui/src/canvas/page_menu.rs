@@ -215,7 +215,7 @@ pub(crate) struct PageMenuCx<'a> {
     pub doc: &'a pdfcraft_engine::Document,
     pub info: &'a DocInfo,
     pub prefs: &'a comments::CommentPrefs,
-    pub rights: comments::MenuRights,
+    pub rights: comments::MenuRights<'a>,
     pub recent: &'a comments::RecentColours,
     pub tool: QuickTool,
     pub preparing: bool,

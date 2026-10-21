@@ -71,7 +71,7 @@ fn an_upright_note_on_a_turned_page_is_in_view_where_it_is_drawn() {
     let viewport = Rect::from_min_max(pos2(50.0, 0.0), pos2(140.0, 200.0));
     for (no_rotate, in_view) in [(true, true), (false, false)] {
         let info = DocInfo { pages: vec![page.clone()], annotations: vec![note(no_rotate)], ..Default::default() };
-        let cx = PageCx { page: 0, xf: &xf, info: &info, prefs: &prefs, allowed: true, hidden: false };
+        let cx = PageCx { page: 0, xf: &xf, info: &info, prefs: &prefs, allowed: true, kinds: KindGate::default(), hidden: false };
         assert_eq!(super::composer::edited_in_view(&cx, 0, viewport), in_view, "no_rotate: {no_rotate}");
     }
 }
@@ -420,7 +420,7 @@ fn markup_comment_markers_stay_inside_turned_and_zoomed_pages() {
                 let (_, marker) = *markers.last().expect("commented markup has a marker");
                 let inside = screen(&map, 0, marker);
                 assert!(xf.rect.contains_rect(inside), "page/view rotation {page_rotation}/{rotation}, zoom {zoom}, anchor {rect:?}: {inside:?}");
-                let annotations = bridge::annotations(&both, &map, QuickTool::Select, true);
+                let annotations = bridge::annotations(&both, &map, QuickTool::Select, true, KindGate::default());
                 let picked = pick_at(&annotations, marker.center(), tolerance_of(&map), side, &markers);
                 assert_eq!(picked.map(|id| bridge::key_of(id).1), Some(1));
                 let plain = Annotation { contents: None, ..a.clone() };
@@ -563,7 +563,7 @@ fn the_hover_outline_goes_round_what_a_press_would_take() {
     let tolerance = map.doc_len(SLOP);
     let side = icon_side(&map);
     let over = Point::new(100.0, 100.0);
-    let annotations = bridge::annotations(&info, &map, QuickTool::Select, true);
+    let annotations = bridge::annotations(&info, &map, QuickTool::Select, true, KindGate::default());
     let markers = bridge::markers(&info, &map, side);
     let at = map.to_page(0, over).expect("the page is placed");
     assert_eq!(pick_at(&annotations, at, tolerance, side, &markers), Some(bridge::id_of(0, 0)), "the highlight a press there selects");

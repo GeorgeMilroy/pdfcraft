@@ -331,6 +331,9 @@ fn comment_props_dialog<'b>(
 impl PdfCraftApp {
     /// Attach file: ask for a file and attach it at `at`, on the document the pick started on.
     pub fn attach_file_comment(&mut self, page: usize, at: [f64; 2]) {
+        if !self.profile.allows_id("comment.attach") {
+            return;
+        }
         let target = self.pick_target(self.active_ids().map(|(_, id)| id));
         self.pick_file(PickRequest::open("attach").title(tl!("Attach a file")), target, move |app, ctx, picked| match picked {
             Picked::Paths(paths) => {
@@ -373,6 +376,9 @@ impl PdfCraftApp {
     /// Make Current Properties Default: new comments of this kind take this one's colour,
     /// opacity and line width.
     pub fn make_comment_default(&mut self, page: usize, index: usize) {
+        if !self.may_change_comment(page, index) {
+            return;
+        }
         let Some(p) = self.active_ids().and_then(|(_, id)| self.session.get(id)).and_then(|doc| doc.comment_props(page, index)) else { return };
         self.make_props_default(page, index, &p);
     }
@@ -463,13 +469,21 @@ impl PdfCraftApp {
     /// Open Comment Properties for the comment at `(page, index)` of the active document. When it
     /// is one of several selected comments, the changes go to all of them.
     pub fn open_comment_props(&mut self, ctx: &egui::Context, page: usize, index: usize) {
+        if !self.may_change_comment(page, index) {
+            return;
+        }
         let Some((i, id)) = self.active_ids() else { return };
         let Some(doc) = self.session.get(id) else { return };
         let Some(p) = doc.comment_props(page, index) else { return };
         let selection =
             self.views.get(i).map(|v| &v.session.comments).filter(|c| c.is_selected((page, index))).map(|c| c.selection()).unwrap_or_default();
-        let others: Vec<(usize, usize, CommentProps)> =
-            selection.into_iter().filter(|k| *k != (page, index)).filter_map(|(pg, ix)| doc.comment_props(pg, ix).map(|c| (pg, ix, c))).collect();
+        // free-pdf-sdk: only the other selected comments whose kind the profile lets change take the changes.
+        let others: Vec<(usize, usize, CommentProps)> = selection
+            .into_iter()
+            .filter(|k| *k != (page, index))
+            .filter(|(pg, ix)| self.annotation_feature(id, *pg, *ix).is_some_and(|f| self.profile.allows_feature(f)))
+            .filter_map(|(pg, ix)| doc.comment_props(pg, ix).map(|c| (pg, ix, c)))
+            .collect();
         let me = doc.info.annotations.iter().find(|a| a.page == page && a.index == index && !a.is_reply());
         // Every state change set on it, including a reviewer's later ones, which reply to their
         // earlier (ISO 32000-2 §12.5.6.3).
@@ -532,6 +546,13 @@ impl PdfCraftApp {
             }
             Some(_) => self.comment_props = None,
         }
+    }
+
+    /// Whether the profile lets the comment at `(page, index)` of the active document change:
+    /// the feature of its kind is on.
+    fn may_change_comment(&self, page: usize, index: usize) -> bool {
+        let Some((_, id)) = self.active_ids() else { return false };
+        self.annotation_feature(id, page, index).is_some_and(|f| self.profile.allows_feature(f))
     }
 }
 

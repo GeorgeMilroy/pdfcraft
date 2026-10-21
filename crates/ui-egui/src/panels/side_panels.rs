@@ -560,7 +560,15 @@ impl Panels<'_> {
             .collect();
         let command = {
             let Some(doc) = self.app.session.get(id) else { return };
-            crate::comments_panel::header(ui, doc, &mut self.app.views[index], &self.app.comment_prefs, |id| enabled.contains(&id))
+            let profile = &self.app.profile;
+            crate::comments_panel::header(
+                ui,
+                doc,
+                &mut self.app.views[index],
+                &self.app.comment_prefs,
+                |id| enabled.contains(&id),
+                |id| profile.allows_id(id),
+            )
         };
         if let Some(command) = command {
             self.app.run_command(&ui.ctx().clone(), command);

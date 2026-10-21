@@ -13,8 +13,18 @@ use craft::ui::runtime::requests::ColorRequest;
 
 // PLAN: `mod colours;` is declared in `tools/comments.rs` (pdf-comments-w7).
 use super::colours::{self, RecentColours, fill_choice, palette, to_srgba};
-use super::state::{Composer, ComposerKind};
+use super::state::{Composer, ComposerKind, KindGate, MenuGate};
 use super::{Annotation, CommentPrefs, CommentTool, DocInfo, DocView, Edit, ReviewState, Rgb, defaultable};
+use crate::RightPanel;
+use crate::features::Feature;
+use crate::profile::UiProfile;
+
+/// free-pdf-sdk: what an attached file's rows offer in `profile`: (Save attachment…, Open in a new tab). Saving needs
+/// the download feature; opening a tab needs the app, File ▸ Open and the tab strip.
+pub(crate) fn attachment_offers(profile: &UiProfile) -> (bool, bool) {
+    let open = profile.allows_feature(Feature::App) && profile.allows_id("file.open") && profile.shows_part(crate::profile::parts::TABS);
+    (profile.allows_feature(Feature::Download), open)
+}
 
 /// A row of the attachment actions: its label and whether the file opens in a new tab rather than being saved.
 pub(crate) struct AttachmentRow {
@@ -24,20 +34,24 @@ pub(crate) struct AttachmentRow {
 
 /// The attachment actions of a file attachment comment, written once for the menu and the Comments panel card:
 /// Save attachment… and, for a PDF, Open in a new tab. Reading the file changes nothing, so a read-only document
-/// offers them too.
-pub(crate) fn attachment_rows(info: &DocInfo, a: &Annotation) -> Vec<AttachmentRow> {
+/// offers them too; the profile can refuse them ([`attachment_offers`]).
+pub(crate) fn attachment_rows(info: &DocInfo, a: &Annotation, profile: &UiProfile) -> Vec<AttachmentRow> {
     let source = pdfcraft_render::AttachmentSource::Annotation { page: a.page, index: a.index };
     let Some(file) = info.attachments.iter().find(|f| f.source == source) else { return Vec::new() };
-    let mut rows = vec![AttachmentRow { label: tl!("Save attachment…"), open_in_tab: false }];
-    if file.name.to_lowercase().ends_with(".pdf") {
+    let (save, open) = attachment_offers(profile);
+    let mut rows = Vec::new();
+    if save {
+        rows.push(AttachmentRow { label: tl!("Save attachment…"), open_in_tab: false });
+    }
+    if open && file.name.to_lowercase().ends_with(".pdf") {
         rows.push(AttachmentRow { label: tl!("Open in a new tab"), open_in_tab: true });
     }
     rows
 }
 
 /// The attachment rows first in a file attachment comment's menu, with a rule after them.
-pub(crate) fn attachment_items(ui: &mut egui::Ui, view: &mut DocView, info: &DocInfo, a: &Annotation) {
-    let rows = attachment_rows(info, a);
+pub(crate) fn attachment_items(ui: &mut egui::Ui, view: &mut DocView, info: &DocInfo, a: &Annotation, profile: &UiProfile) {
+    let rows = attachment_rows(info, a, profile);
     for row in &rows {
         if MenuItem::new(row.label).show(ui).ran {
             view.session.comments.attachment_request = Some((a.page, a.index, row.open_in_tab));
@@ -48,15 +62,20 @@ pub(crate) fn attachment_items(ui: &mut egui::Ui, view: &mut DocView, info: &Doc
     }
 }
 
-/// What the canvas context menu may offer.
+/// What the canvas context menu may offer: the profile hides what it refuses, and the document's
+/// permissions grey out what they don't allow.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct MenuRights {
+pub(crate) struct MenuRights<'a> {
+    /// What the host lets the interface do.
+    pub(crate) profile: &'a UiProfile,
     /// Comments may be added and changed.
     pub(crate) allowed: bool,
     /// The document's pages may change (Flatten comments draws into them).
     pub(crate) can_modify: bool,
     /// Comments are on the comment clipboard, to paste.
     pub(crate) can_paste: bool,
+    /// The document allows copying text (Copy text greys without it).
+    pub(crate) can_copy: bool,
 }
 
 /// What the canvas asks the app to do.
@@ -88,7 +107,7 @@ pub(crate) struct CommentMenuCx<'a> {
     /// unlocked, and no locked reply to it).
     pub(crate) deletable: &'a dyn Fn(usize, usize) -> bool,
     pub(crate) prefs: &'a CommentPrefs,
-    pub(crate) rights: MenuRights,
+    pub(crate) rights: MenuRights<'a>,
     pub(crate) recent: &'a RecentColours,
     /// The active comment tool, for the rows of a shape being drawn.
     pub(crate) tool: Option<CommentTool>,
@@ -98,10 +117,12 @@ fn row(ui: &mut egui::Ui, label: &str, enabled: bool) -> bool {
     MenuItem::new(label.to_string()).enabled(enabled).show(ui).ran
 }
 
-/// Rows of the canvas context menu for the selected comment (or the page), inside `Menu::context`.
+/// Rows of the canvas context menu for the selected comment (or the page), inside `Menu::context`. free-pdf-sdk: rows
+/// whose feature the profile refuses are left out; the document's permissions grey out the rest.
 pub(crate) fn context_rows(ui: &mut egui::Ui, cx: CommentMenuCx<'_>) -> Option<CanvasAction> {
     let CommentMenuCx { view, info, deletable, prefs, rights, recent, tool } = cx;
-    let MenuRights { allowed, can_modify, can_paste } = rights;
+    let MenuRights { profile, allowed, can_modify, can_paste, can_copy } = rights;
+    let gate = MenuGate { profile, allowed, can_copy };
     let mut action = None;
     // Connected lines, a polygon or a cloud being drawn: finish it from the menu, as other editors do (Enter
     // and a double-click finish it too), take the last point back, or stop.
@@ -127,8 +148,11 @@ pub(crate) fn context_rows(ui: &mut egui::Ui, cx: CommentMenuCx<'_>) -> Option<C
     match selected {
         Some(a) => {
             let (page, index) = (a.page, a.index);
-            attachment_items(ui, view, info, a);
-            if row(ui, tl!("Edit text…"), allowed) {
+            // What the profile lets this comment do: change it (the feature of its kind), reply to it and set its
+            // status (comments), copy its text.
+            let (changes, threads) = (gate.changes(a), gate.threads());
+            attachment_items(ui, view, info, a, profile);
+            if changes && row(ui, tl!("Edit text…"), allowed) {
                 view.session.comments.composer = Some(Composer {
                     page,
                     at: super::bridge::edit_anchor(info, a),
@@ -137,42 +161,58 @@ pub(crate) fn context_rows(ui: &mut egui::Ui, cx: CommentMenuCx<'_>) -> Option<C
                     focus: true,
                 });
             }
-            if row(ui, tl!("Reply"), allowed) {
+            // Replies are typed in the Comments panel.
+            if threads && profile.shows_panel(RightPanel::Comments) && row(ui, tl!("Reply"), allowed) {
                 view.session.comments.reveal = true;
                 action = Some(CanvasAction::OpenComments);
             }
-            Menu::submenu_row_enabled(ui, tl!("Set status"), allowed, |ui, _| {
-                for s in [ReviewState::None, ReviewState::Accepted, ReviewState::Cancelled, ReviewState::Completed, ReviewState::Rejected] {
-                    if row(ui, tl!(s.name()), true) {
-                        action =
-                            Some(CanvasAction::Edit(Box::new(Edit::SetAnnotationStatus { page, index, state: s, author: prefs.author.clone() })));
+            if threads {
+                Menu::submenu_row_enabled(ui, tl!("Set status"), allowed, |ui, _| {
+                    for s in [ReviewState::None, ReviewState::Accepted, ReviewState::Cancelled, ReviewState::Completed, ReviewState::Rejected] {
+                        if row(ui, tl!(s.name()), true) {
+                            action =
+                                Some(CanvasAction::Edit(Box::new(Edit::SetAnnotationStatus { page, index, state: s, author: prefs.author.clone() })));
+                        }
                     }
-                }
-            });
-            Menu::submenu_row_enabled(ui, tl!("Colour"), allowed, |ui, _| {
-                let pick = palette(ui, tl!("Colour"), a.color.map(|c| c.map(f64::from)), "comment.menu.colour", recent);
-                if let Some(c) = pick.picked {
-                    // Several selected: the app gives each of them the colour.
-                    action = Some(if several {
-                        CanvasAction::Colour(c)
-                    } else {
-                        CanvasAction::Edit(Box::new(Edit::StyleAnnotation { page, index, color: Some(c), opacity: None, width: None, endings: None }))
-                    });
-                }
-                if let Some(request) = pick.request {
-                    action = Some(CanvasAction::ColourRequest(request));
-                }
-            });
+                });
+            }
+            if changes {
+                Menu::submenu_row_enabled(ui, tl!("Colour"), allowed, |ui, _| {
+                    let pick = palette(ui, tl!("Colour"), a.color.map(|c| c.map(f64::from)), "comment.menu.colour", recent);
+                    if let Some(c) = pick.picked {
+                        // Several selected: the app gives each of them the colour.
+                        action = Some(if several {
+                            CanvasAction::Colour(c)
+                        } else {
+                            CanvasAction::Edit(Box::new(Edit::StyleAnnotation {
+                                page,
+                                index,
+                                color: Some(c),
+                                opacity: None,
+                                width: None,
+                                endings: None,
+                            }))
+                        });
+                    }
+                    if let Some(request) = pick.request {
+                        action = Some(CanvasAction::ColourRequest(request));
+                    }
+                });
+            }
             // The checkmark of the reviewer using this copy: checkmarks are each reviewer's own
             // (ISO 32000-2 Table 174: "The annotation has been marked by the user").
             let marked = pdfcraft_render::ReviewStates::new(&info.annotations).marked_by(a, &prefs.author);
-            if row(ui, tl!(if marked { "Remove checkmark" } else { "Mark with checkmark" }), allowed) {
+            if changes && row(ui, tl!(if marked { "Remove checkmark" } else { "Mark with checkmark" }), allowed) {
                 action = Some(CanvasAction::Edit(Box::new(Edit::MarkAnnotation { page, index, marked: !marked, author: prefs.author.clone() })));
             }
-            if row(ui, tl!("Copy text"), true) {
+            if gate.copies() && row(ui, tl!("Copy text"), can_copy) {
                 action = Some(CanvasAction::CopyText(a.contents.clone().unwrap_or_default()));
             }
-            Divider::horizontal().show(ui);
+            // Copy comment runs Copy, so it needs both.
+            let (copies, pastes) = (profile.allows_id("comment.copy") && gate.copies(), profile.allows_id("comment.paste"));
+            if copies || pastes {
+                Divider::horizontal().show(ui);
+            }
             // The comments themselves, to paste into this or another document; the rows take their chords
             // from the command board.
             // The command board owns both gates: the Paste handler (pdf-canvas-w16) reads `allowed`, the
@@ -183,45 +223,51 @@ pub(crate) fn context_rows(ui: &mut egui::Ui, cx: CommentMenuCx<'_>) -> Option<C
             if let Some(text) = chord(ui, "edit.copy") {
                 copy = copy.shortcut(text);
             }
-            if copy.show(ui).ran {
+            if copies && copy.show(ui).ran {
                 action = Some(CanvasAction::Command("edit.copy"));
             }
             let mut paste = MenuItem::new(tl!("Paste comments")).enabled(allowed && can_paste);
             if let Some(text) = chord(ui, "edit.paste") {
                 paste = paste.shortcut(text);
             }
-            if paste.show(ui).ran {
+            if pastes && paste.show(ui).ran {
                 action = Some(CanvasAction::Command("edit.paste"));
             }
-            Divider::horizontal().show(ui);
-            // The engine's own check, for each selected comment: a locked comment, or one with a locked
-            // reply, stays. On a group subordinate, Delete takes just it, as Acrobat's does.
-            let (dpage, dindex) = view.session.comments.target().unwrap_or((page, index));
-            let deletes = deletable(dpage, dindex) && view.session.comments.selection().iter().all(|&(p, i)| deletable(p, i));
-            if row(ui, tl!(if several { "Delete comments" } else { "Delete" }), allowed && deletes) {
-                action = super::bridge::delete_selected(&mut view.session.comments, info).map(|e| CanvasAction::Edit(Box::new(e)));
-            }
-            if row(ui, tl!("Properties…"), allowed) {
-                action = Some(CanvasAction::Properties(page, index));
-            }
-            if row(ui, tl!("Make Current Properties Default"), defaultable(a)) {
-                view.session.comments.default_request = Some((page, index));
+            if changes {
+                Divider::horizontal().show(ui);
+                // The engine's own check, for each selected comment: a locked comment, or one with a locked
+                // reply, stays. On a group subordinate, Delete takes just it, as Acrobat's does.
+                let (dpage, dindex) = view.session.comments.target().unwrap_or((page, index));
+                let deletes = deletable(dpage, dindex) && view.session.comments.selection().iter().all(|&(p, i)| deletable(p, i));
+                // free-pdf-sdk: and nothing it takes, that member or a selected comment, is of a kind the profile refuses.
+                let kinds = KindGate::of(profile);
+                let deletes = deletes && !super::bridge::delete_refused(&view.session.comments, info, kinds);
+                if row(ui, tl!(if several { "Delete comments" } else { "Delete" }), allowed && deletes) {
+                    action = super::bridge::delete_selected(&mut view.session.comments, info, kinds).map(|e| CanvasAction::Edit(Box::new(e)));
+                }
+                if row(ui, tl!("Properties…"), allowed) {
+                    action = Some(CanvasAction::Properties(page, index));
+                }
+                if row(ui, tl!("Make Current Properties Default"), defaultable(a)) {
+                    view.session.comments.default_request = Some((page, index));
+                }
             }
         }
         None => {
             if let Some((page, at)) = view.session.comments.context_at
+                && profile.allows_id("comment.note")
                 && row(ui, tl!("Add a sticky note here"), allowed)
             {
                 view.session.comments.composer = Some(Composer { page, at, kind: ComposerKind::Note, text: String::new(), focus: true });
             }
-            if row(ui, tl!("Comments panel"), true) {
+            if profile.shows_panel(RightPanel::Comments) && row(ui, tl!("Comments panel"), true) {
                 action = Some(CanvasAction::OpenComments);
             }
         }
     }
     // Every comment of the document into its pages, as Comment ▸ Flatten comments does: signed or reviewed
-    // pages whose comments should no longer move.
-    if !info.annotations.is_empty() {
+    // pages whose comments should no longer move. Only where the profile allows it.
+    if !info.annotations.is_empty() && profile.allows_id("comment.flatten") {
         Divider::horizontal().show(ui);
         if row(ui, tl!("Flatten comments"), can_modify) {
             view.session.comments.select(None);

@@ -11,7 +11,7 @@ use craft::ui::primitives::Draw;
 use egui::Pos2;
 
 use super::bridge::{self, PageMap};
-use super::state::{Composer, ComposerKind, PageCx};
+use super::state::{Composer, ComposerKind, KindGate, PageCx};
 use super::{CommentPrefs, CommentTool, CommentView, DocInfo, Edit, MAX_LINE_WIDTH, QuickTool};
 use crate::canvas::page_parts::{Owner, PagePress};
 use crate::canvas::{PageGeometry, PageSession};
@@ -49,6 +49,8 @@ pub(crate) struct CommentsTool<'a> {
     quick: QuickTool,
     prefs: Option<&'a CommentPrefs>,
     allowed: bool,
+    /// free-pdf-sdk: the comment kinds the profile lets change.
+    kinds: KindGate,
     hidden: bool,
     caret: Option<CaretSnap>,
     image_aspect: Option<(craft::review::AnnotationId, f64)>,
@@ -77,6 +79,7 @@ impl<'a> CommentsTool<'a> {
             quick: QuickTool::Select,
             prefs: None,
             allowed: false,
+            kinds: KindGate::default(),
             hidden: false,
             caret: None,
             image_aspect: None,
@@ -96,6 +99,12 @@ impl<'a> CommentsTool<'a> {
         self
     }
 
+    /// free-pdf-sdk: the comment kinds the profile lets change; the others stay put (every kind by default).
+    pub(crate) fn kinds(mut self, kinds: KindGate) -> Self {
+        self.kinds = kinds;
+        self
+    }
+
     /// The embedded image's proportions, in the displayed view's axes.
     pub(crate) fn image_aspect(mut self, aspect: Option<(usize, usize, f32)>) -> Self {
         self.image_aspect = aspect.map(|(page, index, ratio)| {
@@ -106,7 +115,7 @@ impl<'a> CommentsTool<'a> {
     }
 
     fn annotations(&self, page: usize) -> Vec<Marked> {
-        bridge::annotations(self.map.info, &self.map, self.quick, self.allowed)
+        bridge::annotations(self.map.info, &self.map, self.quick, self.allowed, self.kinds)
             .into_iter()
             .filter(|a| a.page == page)
             .map(|mut a| {
@@ -174,10 +183,13 @@ fn annotation_tool(quick: QuickTool) -> AnnotationTool {
     }
 }
 
-fn set_page(annotate: &mut AnnotateTool, page: usize, map: &PageMap<'_>, quick: QuickTool, allowed: bool, hidden: bool) {
+fn set_page(annotate: &mut AnnotateTool, page: usize, map: &PageMap<'_>, quick: QuickTool, cx: &PageCx<'_>) {
     annotate.page = page;
-    annotate.annotations =
-        if hidden { Vec::new() } else { bridge::annotations(map.info, map, quick, allowed).into_iter().filter(|a| a.page == page).collect() };
+    annotate.annotations = if cx.hidden {
+        Vec::new()
+    } else {
+        bridge::annotations(map.info, map, quick, cx.allowed, cx.kinds).into_iter().filter(|a| a.page == page).collect()
+    };
 }
 
 /// The eraser's radius, in screen points, from its thickness setting (#3747): three points per point of
@@ -463,7 +475,7 @@ pub(crate) fn part_pressed(view: &mut CommentView, press: &PagePress, cx: &PageC
     if start.button != PointerButton::Primary {
         return;
     }
-    set_page(&mut view.tool, press.page, map, quick, cx.allowed, cx.hidden);
+    set_page(&mut view.tool, press.page, map, quick, cx);
     view.tool.click(bridge::id_of(press.page, index), press.mods, start.clicks, words);
     view.member = cx.picked(start.origin, view.primary());
 }
@@ -472,10 +484,24 @@ pub(crate) fn part_pressed(view: &mut CommentView, press: &PagePress, cx: &PageC
 /// committed `EditEvent` is one engine edit, so a drag is one undo step. A drawn shape that is kept on screen until
 /// its page is drawn again is remembered (`CommentView::settle`). The new comment is selected by the app once the
 /// edit is applied (a pen stroke stays unselected, `editing.rs`).
-pub(crate) fn take_edits(view: &mut CommentView, map: &PageMap<'_>, info: &DocInfo, prefs: &CommentPrefs, now: f64) -> Option<Edit> {
+/// free-pdf-sdk: a double-click doesn't open a comment of a kind `kinds` refuses, and Delete deletes nothing while a
+/// comment it would take is of such a kind (`bridge::delete_refused`).
+pub(crate) fn take_edits(view: &mut CommentView, map: &PageMap<'_>, info: &DocInfo, prefs: &CommentPrefs, now: f64, kinds: KindGate) -> Option<Edit> {
     let mut edits = Vec::new();
     for event in view.tool.take_edits() {
         let (EditEvent::Commit { after, .. } | EditEvent::Set { after, .. }) = event else { continue };
+        if let AnnotationEdit::Open(id) = &after {
+            let (page, index) = bridge::key_of(*id);
+            if info.annotations.iter().any(|a| a.page == page && a.index == index && !kinds.changes(a)) {
+                continue;
+            }
+        }
+        // free-pdf-sdk: the tool takes Delete while one selected comment may change, but the selection can also hold
+        // one of a kind `kinds` refuses, or the group member picked can be one: then the key deletes nothing and
+        // leaves the selection alone, as Edit > Delete and the page menu's Delete do.
+        if matches!(after, AnnotationEdit::Delete(_)) && bridge::delete_refused(view, info, kinds) {
+            continue;
+        }
         if let AnnotationEdit::Create(a) = &after
             && let Some(tool) = CommentTool::from_kind(a.kind)
         {

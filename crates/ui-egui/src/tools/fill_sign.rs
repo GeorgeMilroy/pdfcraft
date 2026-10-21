@@ -554,10 +554,20 @@ struct Slot<'a> {
     change_id: &'static str,
     remove_id: &'static str,
     on: bool,
+    /// free-pdf-sdk: the profile allows changing and removing it.
+    change: bool,
+    remove: bool,
+}
+
+impl Slot<'_> {
+    /// free-pdf-sdk: the commands of the tile's actions, in their order: only those the profile allows.
+    fn actions(&self) -> Vec<&'static str> {
+        [(self.change, self.change_id), (self.remove, self.remove_id)].into_iter().filter(|(on, _)| *on).map(|(_, id)| id).collect()
+    }
 }
 
 /// Saved previews and add/remove controls, shared by the left panel and quick-tool picker. Returns
-/// the command the user chose.
+/// the command the user chose. free-pdf-sdk: entries whose command the profile refuses are left out.
 pub(crate) fn signature_entries(ui: &mut egui::Ui, app: &mut crate::PdfCraftApp) -> Option<&'static str> {
     let label = |template: &str, what: &str| crate::i18n::fmt(tl!(template), &[("what", tl!(what))]);
     let slots = [
@@ -567,13 +577,18 @@ pub(crate) fn signature_entries(ui: &mut egui::Ui, app: &mut crate::PdfCraftApp)
     let mut command = None;
     let mut shown = Vec::new();
     for (saved, what, use_id, change_id, remove_id, tool) in slots {
+        // Nothing to add or manage for a signature that can't be placed.
+        if !app.profile.allows_id(use_id) {
+            continue;
+        }
+        let (change, remove) = (app.profile.allows_id(change_id), app.profile.allows_id(remove_id));
         let Some(saved) = saved else {
             if craft::ui::buttons::Button::new(label("Add {what}", what)).icon(IconId::new("plus")).show(ui).clicked() {
                 command = Some(use_id);
             }
             continue;
         };
-        shown.push(Slot { saved, what, use_id, change_id, remove_id, on: app.quick_tool == crate::QuickTool::Fill(tool) });
+        shown.push(Slot { saved, what, use_id, change_id, remove_id, on: app.quick_tool == crate::QuickTool::Fill(tool), change, remove });
     }
     if shown.is_empty() {
         return command;
@@ -594,18 +609,21 @@ pub(crate) fn signature_entries(ui: &mut egui::Ui, app: &mut crate::PdfCraftApp)
         .show_items(ui, &source, &mut |key, _| {
             let slot = &shown[*key];
             let saved = slot.saved;
-            Tile::new(ctx_less_label("Use {what}", slot.what))
-                .thumb(ThumbAspect::new(3, 1), move |cx, rect| {
-                    cx.with_draw(|draw| paint_signature(cx.painter.ctx(), draw, rect, saved, DataColor::new(cx.ink())));
-                })
-                .action_named(IconId::new("pencil"), CommandRef::new(slot.change_id), ctx_less_label("Change {what}", slot.what))
-                .action_named(IconId::new("close"), CommandRef::new(slot.remove_id), ctx_less_label("Remove saved {what}", slot.what))
+            let mut tile = Tile::new(ctx_less_label("Use {what}", slot.what)).thumb(ThumbAspect::new(3, 1), move |cx, rect| {
+                cx.with_draw(|draw| paint_signature(cx.painter.ctx(), draw, rect, saved, DataColor::new(cx.ink())));
+            });
+            if slot.change {
+                tile = tile.action_named(IconId::new("pencil"), CommandRef::new(slot.change_id), ctx_less_label("Change {what}", slot.what));
+            }
+            if slot.remove {
+                tile = tile.action_named(IconId::new("close"), CommandRef::new(slot.remove_id), ctx_less_label("Remove saved {what}", slot.what));
+            }
+            tile
         });
     for event in out.response.events {
         command = match event {
             CollectionEvent::Activate(key) => shown.get(key).map(|s| s.use_id),
-            CollectionEvent::Item(key, TilePartEvent::Action(0)) => shown.get(key).map(|s| s.change_id),
-            CollectionEvent::Item(key, TilePartEvent::Action(1)) => shown.get(key).map(|s| s.remove_id),
+            CollectionEvent::Item(key, TilePartEvent::Action(n)) => shown.get(key).and_then(|s| s.actions().get(n).copied()),
             _ => command,
         };
     }

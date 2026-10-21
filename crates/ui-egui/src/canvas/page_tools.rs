@@ -115,6 +115,8 @@ pub(crate) struct PageToolCx<'a> {
     pub(crate) custom_stamp: Option<(&'a CustomStamp, Option<&'a str>)>,
     /// free-pdf-sdk: the profile offers Column select (`edit.column_select`), which Alt-drag under Select is too.
     pub(crate) column_offered: bool,
+    /// free-pdf-sdk: the comment kinds the profile lets change; the others stay put.
+    pub(crate) comment_kinds: comments::KindGate,
 }
 
 impl<'a> PageToolCx<'a> {
@@ -336,6 +338,7 @@ pub(crate) fn page_tool<'a>(
                     let annotate = CommentsTool::new(&mut view.tool, &mut view.paste, map, &mut view.tool_done, &mut view.tool_pressed)
                         .image_aspect(aspect)
                         .settings(tool, cx.comment_prefs, cx.allowed, cx.doc.comments_hidden())
+                        .kinds(cx.comment_kinds)
                         .outcome(&mut session.pending_edit, &mut view.notice);
                     let annotate = match snap {
                         Some(snap) => annotate.caret_snap(snap),
@@ -391,6 +394,7 @@ pub(crate) fn page_tool<'a>(
             let annotate = CommentsTool::new(&mut view.tool, &mut view.paste, map, &mut view.tool_done, &mut view.tool_pressed)
                 .image_aspect(aspect)
                 .settings(tool, cx.comment_prefs, cx.allowed, cx.doc.comments_hidden())
+                .kinds(cx.comment_kinds)
                 .outcome(&mut session.pending_edit, &mut view.notice)
                 .over(place);
             Arm::Area(Box::new(annotate))
@@ -555,7 +559,15 @@ impl ToolFinish {
             let hidden = cx.doc.comments_hidden();
             for placed in cx.pages {
                 let xf = geo.xform_of(placed);
-                let page_cx = comments::PageCx { page: placed.page, xf: &xf, info: cx.info, prefs: cx.comment_prefs, allowed: cx.allowed, hidden };
+                let page_cx = comments::PageCx {
+                    page: placed.page,
+                    xf: &xf,
+                    info: cx.info,
+                    prefs: cx.comment_prefs,
+                    allowed: cx.allowed,
+                    kinds: cx.comment_kinds,
+                    hidden,
+                };
                 comments::page_after_text(&page_cx, tool, self.text_finished, session, geo);
             }
         }

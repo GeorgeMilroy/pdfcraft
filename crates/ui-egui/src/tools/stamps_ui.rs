@@ -287,8 +287,13 @@ impl DisplayOrder<PaletteKey> for PaletteRows {
 
 impl ItemSource<PaletteKey> for PaletteRows {}
 
-/// The Custom stamps section of the stamps palette.
+/// The Custom stamps section of the stamps palette. free-pdf-sdk: it needs the profile's comment.stamp, and managing
+/// the library (Create custom stamp…, Delete stamp) needs [`crate::profile::parts::STAMPS_CUSTOM`] too.
 pub(crate) fn palette_section(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+    let manages = app.manages_custom_stamps();
+    if !app.profile.allows_id("comment.stamp") || (!manages && app.custom_stamps.is_empty()) {
+        return;
+    }
     let rows = PaletteRows::of(&app.custom_stamps);
     let mut selection = match app.quick_tool {
         QuickTool::CustomStamp(i) => Selection::single(PaletteKey::Stamp(i)),
@@ -319,7 +324,7 @@ pub(crate) fn palette_section(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             PaletteKey::Stamp(i) => Some(i),
             PaletteKey::Heading(_) => None,
         });
-        if let Some(i) = stamp {
+        if let Some(i) = stamp.filter(|_| manages) {
             let picked = Menu::context(tl!("Custom stamp"), &out.response).pick(ui, &[Entry::new(i, tl!("Delete stamp"))]);
             if picked.picked.is_some() {
                 remove = Some(i);
@@ -329,18 +334,27 @@ pub(crate) fn palette_section(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     if let Some(i) = choose {
         app.quick_tool = QuickTool::CustomStamp(i);
     }
-    if let Some(i) = remove.filter(|i| *i < app.custom_stamps.len()) {
+    if let Some(i) = remove.filter(|i| manages && *i < app.custom_stamps.len()) {
         app.custom_stamps.remove(i);
         app.quick_tool = QuickTool::Select;
     }
-    if craft::ui::buttons::Button::new(tl!("Create custom stamp…")).tooltip(tl!("From a PDF page or an image")).show(ui).clicked() {
+    if manages && craft::ui::buttons::Button::new(tl!("Create custom stamp…")).tooltip(tl!("From a PDF page or an image")).show(ui).clicked() {
         app.pick_stamp_file();
     }
 }
 
 impl PdfCraftApp {
+    /// Whether the profile lets the stamp library change: stamps are on and
+    /// [`crate::profile::parts::STAMPS_CUSTOM`] isn't hidden.
+    pub(crate) fn manages_custom_stamps(&self) -> bool {
+        self.profile.allows_id("comment.stamp") && self.profile.shows_part(crate::profile::parts::STAMPS_CUSTOM)
+    }
+
     /// Create ▸ choose a PDF or an image for a new custom stamp.
     pub(crate) fn pick_stamp_file(&mut self) {
+        if !self.manages_custom_stamps() {
+            return;
+        }
         let request = PickRequest::open("stamp")
             .title(tl!("Select a file for the stamp"))
             .filter(tl!("PDF or image"), &["pdf", "png", "jpg", "jpeg", "tif", "tiff", "gif", "bmp", "jp2", "j2k", "jpx"]);
@@ -366,6 +380,9 @@ impl PdfCraftApp {
 
     /// Open the Create Custom Stamp dialog for a file.
     pub fn start_custom_stamp(&mut self, ctx: &egui::Context, file: String, bytes: Vec<u8>) {
+        if !self.manages_custom_stamps() {
+            return;
+        }
         if bytes.len() > MAX_STAMP_BYTES {
             self.notify_fmt("{file} is too large for a stamp (at most {n} MB)", &[("file", &file), ("n", &(MAX_STAMP_BYTES >> 20).to_string())]);
             return;
@@ -402,6 +419,9 @@ impl PdfCraftApp {
 
     /// Save the dialog's stamp in the library and choose it.
     fn save_custom_stamp(&mut self, d: CreateStampDialog, fields: &DialogFields) {
+        if !self.manages_custom_stamps() {
+            return;
+        }
         let text = |key: &str| fields.text(key).unwrap_or_default().trim().to_string();
         let line = fields.bool(DYNAMIC).unwrap_or(false).then(|| text(LINE)).filter(|l| !l.is_empty());
         self.custom_stamps.push(CustomStamp { category: text(CATEGORY), name: text(NAME), file: d.file, page: 0, data: d.data, line });

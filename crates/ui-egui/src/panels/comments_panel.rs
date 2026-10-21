@@ -18,7 +18,7 @@ use pdfcraft_render::{Annotation, AttachmentSource, DocInfo, ReviewStates};
 
 use crate::canvas::DocView;
 // PLAN: assumed `crate::comments::{kind_of, pdf_date_seconds, thread_id, rgb8}` re-exported (`rgb8` is private in w7's bridge) and `CommentView::{panel, select_keys, copy_text_request}` (pdf-comments-w7)
-use crate::comments::{CommentPrefs, CommentTool, kind_of, pdf_date_seconds, rgb8, thread_id};
+use crate::comments::{CommentPrefs, CommentTool, KindGate, MenuGate, kind_of, pdf_date_seconds, rgb8, thread_id};
 use crate::panels::Nav;
 
 /// Where a new note goes: this far from the page's right edge and down from its top, in page units.
@@ -152,8 +152,8 @@ fn message(a: &Annotation, deletable: bool) -> craft::review::CommentMessage {
 /// any depth joins the thread of the comment it starts from. Status and checkmark replies are
 /// read through `ReviewStates`, so they are no messages. A group (`/RT /Group`, ISO 32000-2
 /// §12.5.6.2) is one comment, its primary's: a subordinate is no reply, and a reply to one is
-/// the group's.
-fn threads(doc: &pdfcraft_engine::Document, prefs: &CommentPrefs) -> (Vec<CommentThread>, ThreadMap) {
+/// the group's. free-pdf-sdk: a comment of a kind `kinds` refuses is locked, as the page keeps it.
+fn threads(doc: &pdfcraft_engine::Document, prefs: &CommentPrefs, kinds: KindGate) -> (Vec<CommentThread>, ThreadMap) {
     let info = &doc.info;
     let tops = pdfcraft_render::thread_tops(&info.annotations);
     let states = ReviewStates::new(&info.annotations);
@@ -189,7 +189,7 @@ fn threads(doc: &pdfcraft_engine::Document, prefs: &CommentPrefs) -> (Vec<Commen
             statuses: reviewer_statuses(&states, a),
             reply_statuses: replies.iter().flat_map(|r| reviewer_statuses(&states, r)).collect(),
             marked: states.marked_by(a, &prefs.author),
-            locked: a.locked,
+            locked: a.locked || !kinds.changes(a),
             resolved: false,
         });
         keys.insert(id, members);
@@ -212,50 +212,99 @@ fn annotation_at(info: &DocInfo, key: (usize, usize)) -> Option<&Annotation> {
 }
 
 /// The rows a comment's card menu adds: its attachment, checkmark, copy and properties. Replies
-/// add none.
-fn card_rows(doc: &pdfcraft_engine::Document, map: &ThreadMap, thread: &CommentThread, index: usize) -> Vec<Entry<CardRow>> {
+/// add none. free-pdf-sdk: only the rows `gate`'s profile offers ([`card_row_offered`]); Copy text greys without the
+/// document's copy permission.
+fn card_rows(doc: &pdfcraft_engine::Document, map: &ThreadMap, thread: &CommentThread, index: usize, gate: MenuGate<'_>) -> Vec<Entry<CardRow>> {
     let info = &doc.info;
     let Some(a) = (index == 0).then(|| map.key(thread.id, 0)).flatten().and_then(|key| annotation_at(info, key)) else {
         return Vec::new();
     };
+    let offered = |row: CardRow| card_row_offered(row, a, gate);
     let mut rows = Vec::new();
     let source = AttachmentSource::Annotation { page: a.page, index: a.index };
     if let Some(file) = info.attachments.iter().find(|f| f.source == source) {
-        rows.push(Entry::new(CardRow::SaveAttachment, tl!("Save attachment…").to_string()));
-        if file.name.to_lowercase().ends_with(".pdf") {
+        if offered(CardRow::SaveAttachment) {
+            rows.push(Entry::new(CardRow::SaveAttachment, tl!("Save attachment…").to_string()));
+        }
+        if file.name.to_lowercase().ends_with(".pdf") && offered(CardRow::OpenAttachment) {
             rows.push(Entry::new(CardRow::OpenAttachment, tl!("Open in a new tab").to_string()));
         }
-        rows.push(Entry::separator());
+        if !rows.is_empty() {
+            rows.push(Entry::separator());
+        }
     }
-    let check = if thread.marked { tl!("Remove checkmark") } else { tl!("Mark with checkmark") };
-    rows.push(Entry::new(CardRow::ToggleCheck, check.to_string()));
-    rows.push(Entry::new(CardRow::CopyText, tl!("Copy text").to_string()));
-    rows.push(Entry::new(CardRow::Properties, tl!("Properties…").to_string()));
-    let defaultable = crate::comments::defaultable(a);
-    let mut make_default = Entry::new(CardRow::MakeDefault, tl!("Make Current Properties Default").to_string()).enabled(defaultable);
-    if !defaultable {
-        make_default = make_default.disabled_reason(tl!("Comments of this kind have no tool to set defaults for").to_string());
+    if offered(CardRow::ToggleCheck) {
+        let check = if thread.marked { tl!("Remove checkmark") } else { tl!("Mark with checkmark") };
+        rows.push(Entry::new(CardRow::ToggleCheck, check.to_string()));
     }
-    rows.push(make_default);
-    rows.push(Entry::new(CardRow::CopyComment, tl!("Copy comment").to_string()));
+    if offered(CardRow::CopyText) {
+        rows.push(Entry::new(CardRow::CopyText, tl!("Copy text").to_string()).enabled(gate.can_copy));
+    }
+    if offered(CardRow::Properties) {
+        rows.push(Entry::new(CardRow::Properties, tl!("Properties…").to_string()));
+    }
+    if offered(CardRow::MakeDefault) {
+        let defaultable = crate::comments::defaultable(a);
+        let mut make_default = Entry::new(CardRow::MakeDefault, tl!("Make Current Properties Default").to_string()).enabled(defaultable);
+        if !defaultable {
+            make_default = make_default.disabled_reason(tl!("Comments of this kind have no tool to set defaults for").to_string());
+        }
+        rows.push(make_default);
+    }
+    if offered(CardRow::CopyComment) {
+        rows.push(Entry::new(CardRow::CopyComment, tl!("Copy comment").to_string()));
+    }
     rows
+}
+
+/// free-pdf-sdk: whether the profile offers `row` on `a`'s card: saving and opening its attachment as the
+/// Attachments panel does ([`crate::comments::attachment_offers`]), the checkmark and properties while the profile
+/// lets `a`'s kind change, Copy text with `edit.copy`, Copy comment with `comment.copy`.
+fn card_row_offered(row: CardRow, a: &Annotation, gate: MenuGate<'_>) -> bool {
+    let (save, open) = crate::comments::attachment_offers(gate.profile);
+    match row {
+        CardRow::SaveAttachment => save,
+        CardRow::OpenAttachment => open,
+        CardRow::ToggleCheck | CardRow::Properties | CardRow::MakeDefault => gate.changes(a),
+        CardRow::CopyText => gate.copies(),
+        CardRow::CopyComment => gate.profile.allows_id("comment.copy"),
+    }
+}
+
+/// free-pdf-sdk: whether the profile refuses the panel's edit `e`, which is then dropped: a new comment without
+/// `comment.note` (the panel says "Not allowed" in `notice`), an edit, deletion or checkmark on a comment of a kind it
+/// refuses, and Copy text without copying or the document's permission to.
+fn refused(e: &CommentEdit, gate: MenuGate<'_>, map: &ThreadMap, info: &DocInfo, notice: &mut Option<&'static str>) -> bool {
+    let changes = |key: Option<(usize, usize)>| key.and_then(|key| annotation_at(info, key)).is_some_and(|a| gate.changes(a));
+    match e {
+        CommentEdit::Add { .. } if !gate.profile.allows_id("comment.note") => {
+            *notice = Some("Not allowed");
+            true
+        }
+        CommentEdit::Edit { thread, index, .. } | CommentEdit::Delete { thread, index, .. } => !changes(map.key(*thread, *index)),
+        CommentEdit::Mark { thread, .. } => !changes(map.key(*thread, 0)),
+        CommentEdit::CopyText { .. } => !gate.copies() || !gate.can_copy,
+        _ => false,
+    }
 }
 
 fn now_seconds() -> i64 {
     crate::platform::wall_time().duration_since(UNIX_EPOCH).ok().and_then(|d| i64::try_from(d.as_secs()).ok()).unwrap_or(0)
 }
 
-/// Draw the panel. Returns an edit to apply (posting, replying, deleting…).
+/// Draw the panel. Returns an edit to apply (posting, replying, deleting…). free-pdf-sdk: the panel is a reading list
+/// unless the document allows commenting (`gate.allowed`) and the profile comment threads; a comment of a kind the
+/// profile refuses is locked, and an edit the profile refuses is dropped.
 pub(crate) fn show(
     ui: &mut egui::Ui,
     doc: &pdfcraft_engine::Document,
     view: &mut DocView,
     prefs: &CommentPrefs,
-    allowed: bool,
+    gate: MenuGate<'_>,
     nav: &mut Option<Nav>,
 ) -> Option<Edit> {
     let info = &doc.info;
-    let (mut list, map) = threads(doc, prefs);
+    let (mut list, map) = threads(doc, prefs, KindGate::of(gate.profile));
     // Keep the panel's selection in step with the page's (clicks on the page, or newly added comments),
     // without disturbing an open inline editor.
     let mut selected_threads = Vec::new();
@@ -302,10 +351,10 @@ pub(crate) fn show(
         .page_order(PageOrder::Document)
         .select_mode(SelectMode::Multi)
         .reply_submit(SubmitKey::Enter)
-        .read_only(!allowed)
+        .read_only(!gate.allowed || !gate.threads())
         .now(now_seconds())
         .page_label(|page| info.pages.get(page).map_or("?", |p| p.label.as_str()).to_owned())
-        .card_rows(|thread, index| card_rows(doc, &map, thread, index))
+        .card_rows(|thread, index| card_rows(doc, &map, thread, index, gate))
         .show(ui);
     // Picking a card in the panel (even one already selected on the page) acts on the card's
     // comment, forgetting any group subordinate a page click remembered (#4358).
@@ -314,6 +363,10 @@ pub(crate) fn show(
     }
     let mut applied = Vec::new();
     for e in output.edits {
+        // free-pdf-sdk: an edit the profile refuses is dropped.
+        if refused(&e, gate, &map, info, &mut view.session.comments.notice) {
+            continue;
+        }
         match e {
             CommentEdit::Add { text, .. } => {
                 let page = view.current().min(info.pages.len().saturating_sub(1));
@@ -389,6 +442,7 @@ pub(crate) fn show(
     }
     if let Some((id, index, row)) = output.host
         && let Some(key) = map.key(id, index)
+        && annotation_at(info, key).is_some_and(|a| card_row_offered(row, a, gate))
     {
         match row {
             CardRow::SaveAttachment => view.session.comments.attachment_request = Some((key.0, key.1, false)),
@@ -424,19 +478,29 @@ pub(crate) fn header(
     view: &mut DocView,
     prefs: &CommentPrefs,
     enabled: impl Fn(&str) -> bool,
+    offered: impl Fn(&str) -> bool,
 ) -> Option<&'static str> {
-    let (list, _) = threads(doc, prefs);
+    let (list, _) = threads(doc, prefs, KindGate::default());
     let more = IconButton::new(IconSpec::svg(IconId::new("more"))).label(tl!("More options").to_string()).show(ui);
     let hide_all = if doc.comments_hidden() { tl!("Show all comments") } else { tl!("Hide all comments") };
-    let rows = [
-        Entry::new("comment.hide_all", hide_all.to_string()).enabled(enabled("comment.hide_all")),
-        Entry::new("comment.summarize", tl!("Create PDF comment summary…").to_string()).enabled(enabled("comment.summarize")),
-        Entry::new("comment.export", tl!("Export all to data file…").to_string()).enabled(enabled("comment.export")),
-        Entry::new("comment.import", tl!("Import comments…").to_string()).enabled(enabled("comment.import")),
+    // free-pdf-sdk: only the commands the profile offers (`offered`); the document's state greys the rest.
+    let mut rows: Vec<Entry<&'static str>> = [
+        ("comment.hide_all", hide_all),
+        ("comment.summarize", tl!("Create PDF comment summary…")),
+        ("comment.export", tl!("Export all to data file…")),
+        ("comment.import", tl!("Import comments…")),
+    ]
+    .into_iter()
+    .filter(|(id, _)| offered(id))
+    .map(|(id, label)| Entry::new(id, label.to_string()).enabled(enabled(id)))
+    .collect();
+    if offered("comment.flatten") {
         // Into the pages, for good once saved: apart from the list's other commands.
-        Entry::separator(),
-        Entry::new("comment.flatten", tl!("Flatten comments").to_string()).enabled(enabled("comment.flatten")),
-    ];
+        if !rows.is_empty() {
+            rows.push(Entry::separator());
+        }
+        rows.push(Entry::new("comment.flatten", tl!("Flatten comments").to_string()).enabled(enabled("comment.flatten")));
+    }
     let command = comments_more_menu(ui, &more, &list, &mut view.session.comments.panel, &rows);
     let filter = IconButton::new(IconSpec::svg(IconId::new("funnel")))
         .label(tl!("Filter comments").to_string())

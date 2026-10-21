@@ -50,14 +50,14 @@ pub(crate) use geometry::page_rotation;
 pub(crate) use geometry::snapped_caret;
 pub use geometry::{drawn_text_box_rect, snug_text_box_rect, text_box_rect};
 pub use menu::CanvasAction;
-pub(crate) use menu::{CommentMenuCx, MenuRights, context_rows, popover_from, quick_bar_controls};
+pub(crate) use menu::{CommentMenuCx, MenuRights, attachment_offers, context_rows, popover_from, quick_bar_controls};
 pub(crate) use overlay::{Hover, show};
 pub(crate) use popups::note_popups;
-pub(crate) use state::PageCx;
 #[cfg(test)]
 use state::after_delete;
 use state::login_name;
 pub use state::{CommentView, Composer, ComposerKind};
+pub(crate) use state::{KindGate, MenuGate, PageCx};
 pub(crate) use tool::{CommentsTool, PastePlacement, context_anchor, context_comment, context_target, page_after_text, part_pressed, take_edits};
 
 /// Maximum stroke thickness offered by commenting controls, in PDF points.
