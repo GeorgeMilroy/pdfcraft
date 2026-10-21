@@ -603,3 +603,34 @@ fn the_picture_menu_leaves_out_the_commands_the_profile_refuses() {
         assert!(shows(&h, row), "{row} missing");
     }
 }
+
+/// Whether the Pages panel's page menu is open.
+fn pages_menu_open(h: &Harness<'_, PdfCraftApp>) -> bool {
+    h.query_all_by(|n| n.role() == Role::Menu && n.label().as_deref() == Some("Pages")).next().is_some()
+}
+
+#[test]
+fn the_pages_panel_menu_does_not_open_when_it_has_nothing_to_offer() {
+    let _gpu = crate::gpu();
+    for (profile, opens) in [(UiProfile::default(), true), (comments(), false)] {
+        let mut h = harness(profile);
+        h.state_mut().choose_right_panel(Some(RightPanel::Pages));
+        h.run_steps(3);
+        right_click(&mut h, "Page 2");
+        assert_eq!(pages_menu_open(&h), opens, "an empty menu opened");
+    }
+}
+
+#[test]
+fn the_redact_footer_goes_when_both_its_buttons_are_refused_at_runtime() {
+    let _gpu = crate::gpu();
+    let mut h = harness(UiProfile::default());
+    h.state_mut().left = LeftPanel::Tool("redact");
+    h.set_option("left", "open").unwrap();
+    h.run_steps(2);
+    assert!(shows(&h, "Clear all") && shows(&h, "Redact all"));
+    h.state_mut().set_profile(hiding(&["redact.apply", "redact.clear"]));
+    h.run_steps(2);
+    assert_eq!(h.state().left, LeftPanel::Tool("redact"), "marking is still allowed");
+    assert!(!shows(&h, "Clear all") && !shows(&h, "Redact all"));
+}

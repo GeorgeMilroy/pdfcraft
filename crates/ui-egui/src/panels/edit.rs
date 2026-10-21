@@ -288,6 +288,10 @@ fn centred_text(cx: &craft::ui::primitives::ContentPainterCx<'_>, at: egui::Pos2
 /// new text gets.
 fn format_section(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     use crate::format_text_ui::{Target, panel};
+    // free-pdf-sdk: formatting, the font pickers and the image panel edit page content.
+    if !offers(&app.profile, "edit.edit_text") {
+        return false;
+    }
     let page_fonts = |app: &PdfCraftApp, view: usize, page: usize, include_choice_only: bool| -> Vec<(String, String)> {
         app.views
             .get(view)

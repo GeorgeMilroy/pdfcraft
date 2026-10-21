@@ -352,3 +352,118 @@ fn the_accessibility_panel_offers_checking_only_with_its_command() {
     assert!(offers(UiProfile::default()));
     assert!(!offers(UiProfile { hidden: ["a11y.check".to_owned()].into_iter().collect(), ..UiProfile::default() }));
 }
+
+#[test]
+fn signature_apply_arms_the_tool_unless_the_profile_refuses_it() {
+    use pdfcraft_ui_egui::QuickTool;
+    use pdfcraft_ui_egui::fill_sign::FillTool;
+    let apply = |profile: UiProfile| {
+        let mut h = harness(profile);
+        h.set_option("author", "Ada Lovelace").unwrap();
+        h.set_option("dialog", "signature").unwrap();
+        h.run_steps(3);
+        // Type is the pad's default, with the author's name filled in.
+        h.get_by_label("Apply").click();
+        h.run_steps(3);
+        assert!(h.state().signature.is_some(), "the signature is saved either way");
+        h.state().quick_tool
+    };
+    let signature = QuickTool::Fill(FillTool::Signature);
+    assert_eq!(apply(UiProfile::default()), signature);
+    // The pad opens for the change command, but placing the signature is refused.
+    let refused = UiProfile { hidden: ["sign.fill.signature".to_owned()].into_iter().collect(), ..UiProfile::default() };
+    assert_ne!(apply(refused), signature);
+}
+
+#[test]
+fn scripts_ask_for_nothing_without_javascript() {
+    use pdfcraft_engine::js::{JsOutput, Message, Request};
+    let output = || JsOutput { alerts: vec![Message::plain("from a script")], requests: vec![Request::GoToPage(1)], ..JsOutput::default() };
+    let mut h = harness(UiProfile::default());
+    let id = h.state().views[0].id;
+    let ctx = h.ctx.clone();
+    h.state_mut().handle_js(&ctx, id, output());
+    h.run_steps(2);
+    assert_eq!(crate::support::shown_notice(&h).as_deref(), Some("from a script"), "the default profile shows the alert");
+
+    let mut h = harness(UiProfile::default());
+    let id = h.state().views[0].id;
+    h.state_mut().set_profile(only(&[Feature::Viewer]));
+    assert!(!h.state().session.javascript(), "documents' scripts are held off");
+    let ctx = h.ctx.clone();
+    h.state_mut().handle_js(&ctx, id, output());
+    h.run_steps(2);
+    assert!(h.state().script_messages.is_empty(), "no alert");
+    assert_ne!(crate::support::shown_notice(&h).as_deref(), Some("from a script"), "no alert");
+    assert_eq!(h.state().views[0].current(), 0, "no navigation");
+    h.state_mut().set_profile(UiProfile::default());
+    assert!(h.state().session.javascript(), "the user's preference comes back with the feature");
+}
+
+/// Preferences applies what its window holds as it changes. Open when a profile without JavaScript holds documents'
+/// scripts off, it doesn't turn them back on; opened while they are held, it doesn't write the held-off value over
+/// the user's preference when the feature comes back.
+#[test]
+fn open_preferences_keep_the_javascript_hold() {
+    let without_javascript = || only(&Feature::ALL.into_iter().filter(|f| *f != Feature::JavaScript).collect::<Vec<_>>());
+    let open = |h: &Harness<'static, PdfCraftApp>| h.query_by_role_and_label(Role::TextInput, "Search settings").is_some();
+    let mut h = harness(UiProfile::default());
+    h.state_mut().open_preferences();
+    h.run_steps(4);
+    assert!(h.state().session.javascript() && shows(&h, "Enable Acrobat JavaScript"));
+    h.state_mut().set_profile(without_javascript());
+    h.run_steps(4);
+    assert!(open(&h) && !shows(&h, "Enable Acrobat JavaScript"), "Preferences stays open, without its JavaScript page");
+    assert!(!h.state().session.javascript(), "the open window doesn't turn documents' scripts back on");
+    h.state_mut().set_profile(UiProfile::default());
+    h.run_steps(4);
+    assert!(h.state().session.javascript(), "the user's preference comes back with the feature");
+
+    let mut h = harness(without_javascript());
+    h.state_mut().open_preferences();
+    h.run_steps(4);
+    assert!(open(&h) && !h.state().session.javascript(), "scripts are held off");
+    h.state_mut().set_profile(UiProfile::default());
+    h.run_steps(4);
+    assert!(shows(&h, "Enable Acrobat JavaScript"), "the JavaScript page comes back");
+    assert!(h.state().session.javascript(), "the window doesn't write the held-off value over the preference");
+}
+
+#[test]
+fn the_accessibility_panel_follows_a_profile_change_on_the_same_frame() {
+    let no_check = || UiProfile { hidden: ["a11y.check".to_owned()].into_iter().collect(), ..UiProfile::default() };
+    let mut h = harness(UiProfile::default());
+    h.set_option("panel", "accessibility").unwrap();
+    h.run_steps(3);
+    assert!(shows(&h, "Check for accessibility"));
+    h.state_mut().set_profile(no_check());
+    h.run_steps(1);
+    assert!(!shows(&h, "Check for accessibility"), "not drawn with last frame's profile");
+    // After a check, Check again needs a11y.check too.
+    h.state_mut().set_profile(UiProfile::default());
+    h.state_mut().run_accessibility_check();
+    h.run_steps(3);
+    assert!(shows(&h, "Check again"));
+    h.state_mut().set_profile(no_check());
+    h.run_steps(1);
+    assert!(!shows(&h, "Check again"));
+}
+
+#[test]
+fn a_script_opens_no_web_page_when_the_profile_turns_links_off() {
+    use pdfcraft_engine::js::{JsOutput, Request};
+    let launch = || JsOutput { requests: vec![Request::LaunchUrl("https://example.org/".into())], ..JsOutput::default() };
+    let mut h = harness(UiProfile::default());
+    let id = h.state().views[0].id;
+    let ctx = h.ctx.clone();
+    h.state_mut().handle_js(&ctx, id, launch());
+    assert!(h.state().pending_link.is_some(), "the default profile asks the user");
+
+    let mut h = harness(UiProfile { external_links: Some(false), ..UiProfile::default() });
+    let id = h.state().views[0].id;
+    let ctx = h.ctx.clone();
+    h.state_mut().handle_js(&ctx, id, launch());
+    h.run_steps(2);
+    assert!(h.state().pending_link.is_none());
+    assert_eq!(crate::support::shown_notice(&h).as_deref(), Some("Not allowed"));
+}

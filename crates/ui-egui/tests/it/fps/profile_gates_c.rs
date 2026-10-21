@@ -229,3 +229,42 @@ fn the_find_bar_closes_when_find_is_refused() {
         assert_eq!(h.state().views[0].find.is_some(), open);
     }
 }
+
+/// One 300×200 page with a line of Helvetica text (as in `tests/it/comments.rs`).
+const TEXT_FIXTURE: &[u8] = b"%PDF-1.7
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 5 0 R /Resources << /Font << /F1 7 0 R >> >> >> endobj
+5 0 obj << /Length 55 >> stream
+BT /F1 14 Tf 20 150 Td (The quick brown fox) Tj ET
+endstream endobj
+7 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+trailer << /Root 1 0 R >>
+%%EOF";
+
+#[test]
+fn the_selection_bar_shows_only_the_actions_the_profile_allows() {
+    let _gpu = crate::gpu();
+    let bar = |profile: UiProfile| {
+        let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+            support::install_runtime(&cc.egui_ctx);
+            let mut app = crate::control::new_app();
+            let ctx = egui::Context::default();
+            app.set_option(&ctx, "language", "en").unwrap();
+            app.open_bytes(&ctx, "words.pdf", None, TEXT_FIXTURE.to_vec()).expect("opens");
+            app.set_option(&ctx, "left", "closed").unwrap();
+            app.set_option(&ctx, "panel", "none").unwrap();
+            app.set_profile(profile);
+            app
+        });
+        h.run_steps(4);
+        support::settle(&mut h);
+        h.state_mut().views[0].select_text(0, 4, 8);
+        h.run_steps(3);
+        let toolbar = h.get_by_role_and_label(egui::accesskit::Role::Group, "Selection");
+        let count = |label: &str| toolbar.query_all_by_label(label).count();
+        (count("Highlight"), count("Copy"), count("Add comment"))
+    };
+    assert_eq!(bar(UiProfile::default()), (1, 1, 1));
+    assert_eq!(bar(hiding(&["comment.highlight", "edit.copy"])), (0, 0, 1));
+}

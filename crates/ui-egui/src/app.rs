@@ -485,6 +485,7 @@ impl PdfCraftApp {
             #[cfg(not(target_arch = "wasm32"))]
             script_pending: None,
             js_dialog: None,
+            js_held: None,
             a11y: a11y_ui::A11yState::default(),
             tags_state: Default::default(),
             a11y_skipped: Default::default(),

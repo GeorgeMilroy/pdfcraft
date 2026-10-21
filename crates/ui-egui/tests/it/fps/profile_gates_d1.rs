@@ -380,3 +380,18 @@ fn reshaping_a_line_needs_the_shapes_feature() {
         assert_eq!(h.state_mut().apply_edit(&ctx, reshape), allowed, "reshape with Shapes {}", if allowed { "on" } else { "off" });
     }
 }
+
+#[test]
+fn delete_leaves_a_locked_comment_with_the_default_profile_too() {
+    // Deliberate: the menus already grey Delete for a locked comment; the key agrees.
+    let _gpu = crate::gpu();
+    let mut h = with_comment(UiProfile::default());
+    let ctx = h.ctx.clone();
+    assert!(h.state_mut().apply_edit(&ctx, Edit::LockAnnotation { page: 0, index: 0, locked: true }));
+    h.run_steps(2);
+    let p = at(&h, 40.0, 265.0);
+    click(&mut h, p, egui::PointerButton::Primary);
+    h.key_press(egui::Key::Delete);
+    h.run_steps(3);
+    assert_eq!(comments(&h), 1, "a locked comment stays");
+}

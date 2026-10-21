@@ -1044,7 +1044,7 @@ fn follow_link_action(app: &mut PdfCraftApp, ctx: &egui::Context, index: usize, 
                 view.go_to_dest(p, dest, &doc.info);
             }
         }
-        LinkTarget::Uri(u) => area::follow_url(app, &u, crate::LinkOrigin::Link),
+        LinkTarget::Uri(u) => app.request_document_url(&u, crate::LinkOrigin::Link),
         LinkTarget::SetLayers { changes, preserve_rb } => set_layers(app, index, &changes, preserve_rb),
         // Another file, local or attached, opens in a tab of its own: not without tabs and File ▸ Open.
         LinkTarget::RemoteGoTo { .. } | LinkTarget::EmbeddedGoTo { .. }

@@ -46,9 +46,9 @@ pub(crate) fn finish(app: &mut PdfCraftApp, result: DialogResult<SignaturePadRes
         app.signature = Some(done.signature);
         FillTool::Signature
     };
-    // free-pdf-sdk: armed only while the profile shows the tool's command.
-    if app.shows_command(tool.command()) {
-        app.fill_tool = tool;
+    app.fill_tool = tool;
+    // free-pdf-sdk: armed only while the profile allows the tool's command.
+    if app.profile.allows_id(tool.command()) {
         app.quick_tool = crate::QuickTool::Fill(tool);
     }
 }
