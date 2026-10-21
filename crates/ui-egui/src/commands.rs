@@ -124,10 +124,11 @@ impl PdfCraftApp {
 
     /// Answers a key press whose command only the app's own state disabled: the user is told
     /// why, as a menu row's disabled reason says. Previous and next view stay silent when there
-    /// is no view to visit, as the page view's own keys are.
+    /// is no view to visit, as the page view's own keys are. A command the profile refuses
+    /// leaves its key to whatever else wants it (the host), saying nothing.
     pub(crate) fn run_declined(&mut self, fired: &Fired) {
         let id = fired.command.id.as_str();
-        if matches!(id, "view.previous_view" | "view.next_view") {
+        if matches!(id, "view.previous_view" | "view.next_view") || !self.shows_command(id) {
             return;
         }
         if let Some(spec) = commands::command(id) {
@@ -186,7 +187,8 @@ impl PdfCraftApp {
                     v.view.fit = fit;
                 }
             }
-            "view.rail.left" | "view.rail.right" => {
+            // Moving the rail is part of the layout a locked profile keeps.
+            "view.rail.left" | "view.rail.right" if !self.profile.lock_layout => {
                 use craft::behavior::DockSide;
                 let side = if id == "view.rail.left" { DockSide::Start } else { DockSide::End };
                 if let Err(e) = crate::side_panels::set_rail_side(self, side) {
@@ -201,7 +203,7 @@ impl PdfCraftApp {
                 }
             }
             // A row that opens Preferences on one of its pages (the theme button's Appearance settings…).
-            "app.preferences" if fired.command.params.get("tab").is_some() => {
+            "app.preferences" if fired.command.params.get("tab").is_some() && self.shows_command("app.preferences") => {
                 if let Some(page) = fired.command.params.get("tab").and_then(serde_json::Value::as_str) {
                     self.open_preferences_at(page);
                 }
@@ -250,7 +252,7 @@ impl PdfCraftApp {
                     self.active = Some(i);
                 }
             }
-            "file.open_recent" if crate::menus::param_index(&fired.command).is_some() => {
+            "file.open_recent" if crate::menus::param_index(&fired.command).is_some() && self.shows_command("file.open_recent") => {
                 let path = crate::menus::param_index(&fired.command).and_then(|i| self.recent.get(i)).map(|r| r.path.clone());
                 if let Some(path) = path {
                     self.open_recent(&path);
@@ -288,10 +290,10 @@ impl PdfCraftApp {
         }
         // Undo also takes back typing in a box open on the page, and Redo what Undo took there,
         // with no document step.
-        self.profile.allows_command(spec)
+        self.shows_command(spec.id)
             && (commands::is_enabled(spec, &self.session, self.active_ids().map(|(_, id)| id))
-            || spec.needs == commands::Needs::Undo && self.page_typing_unapplied()
-            || spec.needs == commands::Needs::Redo && self.open_box_can_redo())
+                || spec.needs == commands::Needs::Undo && self.page_typing_unapplied()
+                || spec.needs == commands::Needs::Redo && self.open_box_can_redo())
             && (spec.id != "edit.copy"
                 || self.active.and_then(|i| self.views.get(i)).is_some_and(|v| {
                     // Selected text, or a picked picture, which Copy takes in its original format.
@@ -391,7 +393,7 @@ impl PdfCraftApp {
             return if id == "edit.copy" { self.copy_from_canvas(ctx, i) } else { self.cut_from_canvas(ctx, i) };
         }
         let Some(spec) = commands::command(id) else { return false };
-        if !self.profile.allows_command(spec) {
+        if !self.shows_command(spec.id) {
             return false;
         }
         // A brand without community links has no Discord, web page or GitHub to open.

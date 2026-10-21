@@ -1,4 +1,6 @@
 use super::{DocId, LeftPanel, Mode, PdfCraftApp, QuickTool, RightPanel, edit_text_ui};
+// free-pdf-sdk: the profile's gates.
+use crate::{features, profile};
 
 impl PdfCraftApp {
     /// Run a catalogue command. Commands that aren't implemented yet say which milestone ships them.
@@ -50,21 +52,147 @@ impl PdfCraftApp {
     /// panel or dialog. Hosts set the profile this way rather than assigning the field.
     pub fn set_profile(&mut self, profile: crate::profile::UiProfile) {
         self.profile = profile;
-        self.enforce_profile();
+        self.enforce_profile(None);
     }
 
-    /// Puts down what the profile doesn't allow (after it changed).
-    pub(crate) fn enforce_profile(&mut self) {
+    /// Puts down what the profile doesn't allow (after it changed; checked every frame too): an
+    /// armed tool, an open panel, tool group or dialog, the find bar, the page grid, form
+    /// preparation and the Combine files tab. An editing tool (its open paragraph is applied) and
+    /// the Combine files tab wait for a frame's `ctx`; a host setting the profile has none.
+    pub(crate) fn enforce_profile(&mut self, ctx: Option<&egui::Context>) {
         if self.right().is_some_and(|p| !self.profile.shows_panel(p)) {
             self.choose_right_panel(None);
         }
+        if self.quick_tool.command().is_some_and(|id| !self.profile.allows_id(id)) {
+            if !matches!(self.quick_tool, QuickTool::EditText | QuickTool::AddText) {
+                self.quick_tool = QuickTool::Select;
+            } else if let Some(ctx) = ctx {
+                self.put_down_edit_text(ctx);
+            }
+        }
+        if let LeftPanel::Tool(id) = self.left
+            && !self.shows_tool_group(id)
+        {
+            self.left = LeftPanel::AllTools;
+        }
+        if self.form_preview && !self.profile.allows_feature(features::Feature::FormDesign) {
+            self.form_preview = false;
+        }
+        self.close_refused_dialogs();
+        let (find, organize) = (self.profile.allows_id("edit.find"), self.shows_command("page.organize"));
+        for view in &mut self.views {
+            if !find {
+                view.find = None;
+            }
+            if !organize {
+                view.organize = false;
+            }
+        }
+        if self.palette_open && !self.shows_command("view.palette") {
+            self.palette_open = false;
+        }
+        if let Some(ctx) = ctx
+            && self.combine_tab.open
+            && !self.profile.allows_id("page.combine")
+        {
+            self.close_combine_tab(ctx);
+        }
+    }
+
+    /// Closes the dialogs and windows over the document that serve only commands the profile
+    /// refuses. A command's own question before it acts (Revert's, say) is one of them, since its
+    /// Proceed runs the command. A dialog that answers what its opener started (an alert, a
+    /// comment's properties, recovery) is not listed: it is gated where it opens.
+    fn close_refused_dialogs(&mut self) {
+        use craft::ui::dialog::StackDialog as _;
+        let refused = |commands: &[&str]| !commands.is_empty() && !commands.iter().any(|id| self.profile.allows_id(id));
+        let typed = [
+            (self.dialogs.get::<crate::dialogs::protect::ProtectDialog>().map(|d| d.id()), &["protect.password"][..]),
+            (self.dialogs.get::<crate::dialogs::standards_ui::PdfaDialog>().map(|d| d.id()), &["standards.pdfa"]),
+            (self.dialogs.get::<crate::dialogs::word_count_ui::WordCountDialog>().map(|d| d.id()), &["file.word_count"]),
+            (self.dialogs.get::<crate::field_table_ui::FieldTableDialog>().map(|d| d.id()), &["form.add.text_table"]),
+            (self.dialogs.get::<crate::prepare::dialog::FieldPropsDialog>().map(|d| d.id()), &["form.field.properties"]),
+            (self.dialogs.get::<crate::bulk_fields::SharedFieldPropsDialog>().map(|d| d.id()), &["form.field.properties"]),
+            (self.dialogs.get::<crate::actions_ui::ActionWizardDialog>().map(|d| d.id()), &["actions.wizard"]),
+            (self.dialogs.get::<crate::actions_ui::ActionEditorDialog>().map(|d| d.id()), &["actions.wizard"]),
+            (self.dialogs.get::<craft::review::ui::signature::SignaturePadDialog>().map(|d| d.id()), SIGNATURE_COMMANDS),
+            (self.dialogs.get::<craft::ui::patterns::form_dialogs::HostedAbout>().map(|d| d.id()), &["help.about"]),
+            (self.dialogs.get::<craft::print::ui::HostedPrint>().map(|d| d.id()), &["print.dialog"]),
+            // A command's own question closes with the command, since its Proceed runs it (`prompts_pass`).
+            (self.prompts.revert, &["file.revert"]),
+            (self.prompts.apply_redactions, &["redact.apply"]),
+            (self.prompts.sanitize, &["redact.sanitize"]),
+        ];
+        let keyed = self.dialogs.open_dialogs().into_iter().filter_map(|d| Some((d.id, keyed_dialog_commands(d.key.as_deref()?))));
+        let close: Vec<_> =
+            typed.into_iter().filter_map(|(id, commands)| Some((id?, commands))).chain(keyed).filter(|(_, c)| refused(c)).map(|(id, _)| id).collect();
+        for id in close {
+            self.dialogs.close_by_id(id);
+        }
+        if self.preferences.is_some() && refused(&["app.preferences"]) {
+            self.preferences = None;
+        }
+        if self.shortcuts.is_some() && refused(&["help.shortcuts"]) {
+            self.shortcuts = None;
+        }
+        if self.redact_props.is_some() && refused(&["redact.properties"]) {
+            self.redact_props = None;
+        }
+        if self.redact_search_open && refused(&["redact.search"]) {
+            self.redact_search_open = false;
+        }
+        // Remove hidden information is its own command's window: Sanitize asks a question of its own (above).
+        if self.hidden_draft.is_some() && refused(&["protect.remove_hidden"]) {
+            self.hidden_draft = None;
+        }
+        if self.sign_draft.is_some() && refused(&["sign.digital", "sign.certify"]) {
+            self.sign_draft = None;
+        }
+        if self.cert_viewer.is_some() && refused(&["sign.panel"]) {
+            self.cert_viewer = None;
+        }
+        let script = match self.js_dialog {
+            Some(crate::js_dialogs::JsDialog::Console) => &["tools.js_console"][..],
+            Some(_) => &["tools.document_js"],
+            None => &[],
+        };
+        if refused(script) {
+            self.js_dialog = None;
+        }
+        if self.stamp_dialog.is_some() && refused(&["comment.stamp"]) {
+            self.stamp_dialog = None;
+        }
+    }
+
+    /// Whether a command shows and runs in this profile: [`profile::UiProfile::allows_id`], and
+    /// what only the app knows. Read mode can't be left in a view-only profile, the palette
+    /// belongs to the search box, and the page grid is for changing pages.
+    pub(crate) fn shows_command(&self, id: &str) -> bool {
+        self.profile.allows_id(id)
+            && match id {
+                "view.read_mode" => !self.profile.read_only,
+                "view.palette" => self.profile.shows_part(profile::parts::SEARCH),
+                "page.organize" => self.profile.allows_feature(features::Feature::Pages),
+                "ui.dock.reset" => !self.profile.lock_layout,
+                "view.tools_pane" => self.profile.shows_part(profile::parts::TOOLS_PANEL),
+                _ => true,
+            }
+    }
+
+    /// Whether the tool group `id` shows: [`profile::UiProfile::shows_group`], and the feature the
+    /// group serves is on (a group can keep entries that only copy, such as Extract pages, after
+    /// its feature is gone).
+    pub(crate) fn shows_tool_group(&self, id: &str) -> bool {
+        pdfcraft_engine::catalog::group(id).is_some_and(|g| self.profile.shows_group(g))
+            && features::group_feature(id).is_none_or(|f| self.profile.allows_feature(f))
     }
 
     /// Enter a tool from the catalogue, Home, palette or control channel. Organize is a
     /// workspace, so opening its panel also opens the page grid (without toggling it off).
-    pub(crate) fn select_tool(&mut self, ctx: &egui::Context, id: &'static str) {
-        if self.profile.hides_group(id) {
-            return;
+    /// False when the profile doesn't show the group.
+    pub(crate) fn select_tool(&mut self, ctx: &egui::Context, id: &'static str) -> bool {
+        if !self.shows_tool_group(id) {
+            return false;
         }
         // The tool's panel shows, not the expanded All tools view over it.
         self.all_tools_full = false;
@@ -85,13 +213,15 @@ impl PdfCraftApp {
         }
         self.left = LeftPanel::Tool(id);
         self.reveal_tools();
+        let organize = id == "organize" && self.shows_command("page.organize");
         if let Some(view) = self.active.and_then(|i| self.views.get_mut(i)) {
-            if id == "organize" {
+            if organize {
                 view.open_organize();
             } else {
                 view.organize = false;
             }
         }
+        true
     }
 
     /// Select the workspace and its matching tool panel, just like the mode bar. The tool goes
@@ -102,10 +232,8 @@ impl PdfCraftApp {
         if let Some(view) = self.active.and_then(|i| self.views.get_mut(i)) {
             view.organize = false;
         }
-        self.left = match mode {
-            Mode::Edit => LeftPanel::Tool("edit"),
-            Mode::Convert => LeftPanel::Tool("export"),
-            Mode::Sign => LeftPanel::Tool("fill_sign"),
+        self.left = match mode.tool_group() {
+            Some(id) if self.shows_tool_group(id) => LeftPanel::Tool(id),
             _ => LeftPanel::AllTools,
         };
     }
@@ -121,7 +249,7 @@ impl PdfCraftApp {
         if mode != Mode::AllTools {
             self.all_tools_full = false;
         }
-        if mode == Mode::Edit {
+        if mode == Mode::Edit && self.profile.allows_id("edit.edit_text") {
             self.quick_tool = QuickTool::EditText;
         } else if matches!(self.quick_tool, QuickTool::EditText | QuickTool::AddText) {
             self.put_down_edit_text(ctx);
@@ -192,6 +320,9 @@ impl PdfCraftApp {
     /// keeps comment tools from reopening it; opening it again lets them (#225). A choice made in
     /// Read mode replaces the pane saved on the way in, so leaving Read mode doesn't undo it.
     pub fn choose_right_panel(&mut self, panel: Option<RightPanel>) {
+        if panel.is_some_and(|p| !self.profile.shows_panel(p)) {
+            return;
+        }
         self.right_panel_chosen(self.right(), panel);
         self.set_right(panel);
         if let Some(panel) = panel {
@@ -219,6 +350,47 @@ impl PdfCraftApp {
 
     /// F4: closes the side panel, or reopens the one open last.
     pub(crate) fn toggle_side_panel(&mut self) {
-        self.choose_right_panel(if self.right().is_some() { None } else { Some(self.last_right) });
+        if self.right().is_some() {
+            self.choose_right_panel(None);
+            return;
+        }
+        let panel = self.side_panel_to_open();
+        self.choose_right_panel(panel);
+    }
+
+    /// The side panel open last, or the first one the profile shows when it hides that one; `None` when it shows none.
+    pub(crate) fn side_panel_to_open(&self) -> Option<RightPanel> {
+        use RightPanel::*;
+        std::iter::once(self.last_right)
+            .chain([Comments, Bookmarks, Pages, Fields, Layers, Attachments, Signatures, Tags, Search])
+            .find(|p| self.profile.shows_panel(*p))
+    }
+}
+
+/// The commands that open Fill & Sign's signature pad.
+const SIGNATURE_COMMANDS: &[&str] = &["sign.fill.signature", "sign.fill.initials", "sign.fill.signature.change", "sign.fill.initials.change"];
+
+/// The commands that open the dialog with this key (`StackDialog::key`, a parameter dialog's
+/// key); the profile must allow one of them. A key that names a command is that command's
+/// dialog. Empty for a dialog that answers what its opener started.
+fn keyed_dialog_commands(key: &str) -> &'static [&'static str] {
+    match key {
+        // One dialog with tabs, the space audit's included: either command opens it.
+        crate::dialogs::properties::PROPERTIES_KEY => &["file.properties", "protect.properties"],
+        "bookmarks-from-text-styles" => &["bookmark.from_text_styles"],
+        "page-props" => &["page.properties"],
+        "a11y.options" => &["a11y.check"],
+        "marks.header_footer" => &["edit.header_footer"],
+        "marks.watermark" => &["edit.watermark"],
+        "marks.background" => &["edit.background"],
+        "marks.printer_marks" => &["prepress.marks"],
+        "compare" => &["doc.compare"],
+        "optimize" | "optimize.audit" => &["optimize.advanced"],
+        "space-audit" => &["file.properties", "optimize.advanced"],
+        "enhance-scan" => &["ocr.enhance"],
+        "form.duplicate_field" => &["form.field.properties"],
+        "pin-tool" => &["app.preferences"],
+        "linkProps" => &["edit.link"],
+        _ => pdfcraft_engine::commands::command(key).map_or(&[], |spec| std::slice::from_ref(&spec.id)),
     }
 }

@@ -141,6 +141,10 @@ impl PdfCraftApp {
         if self.views.get(i).is_some_and(|v| v.session.forms.focus.is_some() || v.organize) {
             return false;
         }
+        // free-pdf-sdk: copying out of the document is the profile's Copy (edit.copy).
+        if !self.profile.allows_id("edit.copy") {
+            return false;
+        }
         // Objects selected together in Edit a PDF take the copy.
         if self.quick_tool == QuickTool::EditText && self.views.get(i).is_some_and(|v| v.session.objects.count() > 0) {
             return self.copy_objects(ctx, i, false);
@@ -163,6 +167,10 @@ impl PdfCraftApp {
     /// Cut on the canvas: objects selected in Edit a PDF, else the selected image.
     pub(crate) fn cut_from_canvas(&mut self, ctx: &egui::Context, i: usize) -> bool {
         if self.views.get(i).is_some_and(|v| v.session.forms.focus.is_some() || v.organize) {
+            return false;
+        }
+        // free-pdf-sdk: a cut copies (edit.copy) and takes the image or objects off the page (edit.image).
+        if !(self.profile.allows_id("edit.copy") && self.profile.allows_id("edit.image")) {
             return false;
         }
         if self.quick_tool == QuickTool::EditText && self.views.get(i).is_some_and(|v| v.session.objects.count() > 0) {
@@ -218,6 +226,10 @@ impl PdfCraftApp {
             if !received && self.clipboard.has(&[TEXT]) { self.clipboard.read_text().ok().flatten().filter(|t| !t.is_empty()) } else { None }
         });
         let image = delivered_image.or_else(|| if received { None } else { self.clipboard.read_image().ok().flatten() });
+        // free-pdf-sdk: pictures go on the page only when the profile allows image editing; text (comments) still
+        // pastes.
+        let images = self.profile.allows_id("edit.image");
+        let image = image.filter(|_| images);
         if self.quick_tool == QuickTool::EditText && self.object_clipboard.is_some() && self.pastes_objects(text.as_deref(), image.as_ref()) {
             self.paste_objects(ctx, i);
             return;
@@ -244,7 +256,9 @@ impl PdfCraftApp {
                 return;
             }
         }
-        self.paste_image(ctx, page, None);
+        if images {
+            self.paste_image(ctx, page, None);
+        }
     }
 
     /// Copy in Edit a PDF with objects selected together: copy them for Paste in any open

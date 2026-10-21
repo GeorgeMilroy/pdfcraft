@@ -3,3 +3,5 @@
 //! binary instead (`tests/brand.rs`).
 
 mod profile;
+mod profile_gates_a;
+

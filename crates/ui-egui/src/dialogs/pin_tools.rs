@@ -64,9 +64,11 @@ pub(crate) struct PinTools {
 }
 
 impl PinTools {
-    fn new(pinned: Vec<String>) -> Self {
+    /// The groups `shown` keeps (free-pdf-sdk: only those the profile shows can be pinned).
+    fn new(pinned: Vec<String>, shown: impl Fn(&str) -> bool) -> Self {
         let rows = pdfcraft_engine::catalog::TOOL_GROUPS
             .iter()
+            .filter(|g| shown(g.id))
             .map(|g| Row {
                 id: g.id,
                 icon: g.icon,
@@ -137,7 +139,8 @@ impl PdfCraftApp {
     /// Opens the Pin tools dialog (Home ▸ Pin a tool…).
     pub(crate) fn open_pin_tools(&mut self) {
         let pinned = pdfcraft_engine::catalog::TOOL_GROUPS.iter().filter(|g| self.is_tool_pinned(g.id)).map(|g| g.id.to_owned()).collect();
-        crate::dialogs::host::open(self, PinTools::new(pinned));
+        let dialog = PinTools::new(pinned, |id| self.shows_tool_group(id));
+        crate::dialogs::host::open(self, dialog);
     }
 
     /// Applies the pin the user pressed and shows the app's answer in the dialog.

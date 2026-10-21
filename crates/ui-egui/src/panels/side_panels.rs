@@ -375,6 +375,9 @@ pub(crate) struct DockSpecs {
     toolbar_body_height: Option<f32>,
     /// The page area's title.
     document_title: String,
+    /// free-pdf-sdk: the profile locks the layout ([`crate::profile::UiProfile::lock_layout`]): no panel moves, floats
+    /// or closes from its tab, so the dock offers none of that.
+    locked: bool,
 }
 
 impl DockSpecs {
@@ -402,6 +405,7 @@ impl DockSpecs {
             toolbar_cells: crate::hotbar::rail_cells(app),
             toolbar_body_height: None,
             document_title: crate::i18n::t("Document").to_owned(),
+            locked: app.profile.lock_layout,
         }
     }
 }
@@ -440,7 +444,7 @@ impl PanelSpecs<PanelId> for DockSpecs {
     }
 
     fn permissions(&self, panel: &PanelId) -> Permissions {
-        permissions(panel)
+        if self.locked { permissions(panel).locked() } else { permissions(panel) }
     }
 }
 
@@ -632,6 +636,11 @@ pub fn dock(app: &mut PdfCraftApp, ui: &mut Ui) {
         PanelId::Search | PanelId::Compare => open == Some(*panel),
         _ => true,
     };
+    // free-pdf-sdk: the profile's panels and Tools panel (`panel:<name>`, `ui:tools_panel`) and its locked layout.
+    let shown_by_profile = |panel: &PanelId| profile_shows(app, *panel);
+    // The side panels' icons are the rail: without it (`ui:rail`) only an open side panel shows.
+    let rail = app.profile.shows_part(crate::profile::parts::RAIL);
+    let locked = app.profile.lock_layout;
     let inset = app.notice_inset;
     // The specs leave the app while its panels borrow it, and come back with their revision.
     // Home and Combine have no side panel and no toolbar, and Read mode hides the tools and the quick toolbar, not the
@@ -641,8 +650,8 @@ pub fn dock(app: &mut PdfCraftApp, ui: &mut Ui) {
         PanelId::Document => true,
         PanelId::Toolbar => toolbar,
         _ if bare => false,
-        PanelId::Tools => !read && !expanded,
-        _ => active && !expanded && listed(panel),
+        PanelId::Tools => !read && !expanded && shown_by_profile(panel),
+        _ => active && !expanded && listed(panel) && shown_by_profile(panel) && (rail || open == Some(*panel)),
     };
     // The panels shown, as the set the dock keeps; its revision moves only when the set changes.
     let keep: BTreeSet<PanelKey> =
@@ -675,7 +684,7 @@ pub fn dock(app: &mut PdfCraftApp, ui: &mut Ui) {
         let dock = Arc::make_mut(&mut app.dock);
         for action in actions {
             // The area drops what the workspace refuses; one refused here is stale, not the user's mistake.
-            drop(dock.apply(action, false, permissions));
+            drop(dock.apply(action, locked, permissions));
         }
     }
     let after = right_of(&app.dock);
@@ -793,11 +802,21 @@ fn edge_param(value: &str, key: &str) -> Result<DockEdge, String> {
     }
 }
 
+/// Whether a panel request only does what a locked layout ([`crate::profile::UiProfile::lock_layout`]) still
+/// allows: open a panel, but not close or move it, move the rail or reset the layout.
+fn allowed_when_locked(reset: bool, params: &Value) -> bool {
+    let given = |key: &str| params.get(key).is_some_and(|value| !value.is_null());
+    !reset && params.get("open").and_then(Value::as_bool) != Some(false) && !given("edge") && !given("rail_side")
+}
+
 /// `ui.panel {panel, open?, edge?}`, `ui.panel {rail_side}` and `ui.dock.reset` (`reset`).
 ///
 /// A request is checked whole before anything changes. Panel sizes are not parameters: they are the dock's, set by
 /// dragging a divider or by `ui.dock.apply`.
 pub fn command(app: &mut PdfCraftApp, reset: bool, params: &Value) -> Result<Value, String> {
+    if app.profile.lock_layout && !allowed_when_locked(reset, params) {
+        return Err("The panel layout is locked".into());
+    }
     if reset {
         Arc::make_mut(&mut app.dock).replace(default_workspace(app.rail_side));
         return Ok(json!({ "side_panels": state(app) }));
@@ -820,7 +839,8 @@ pub fn command(app: &mut PdfCraftApp, reset: bool, params: &Value) -> Result<Val
         value => {
             let name = value.and_then(Value::as_str).ok_or("panel must be \"tools\", \"toolbar\", \"side\" or a side panel's name")?;
             Some(if name == "side" {
-                PanelId::from(app.last_right)
+                // free-pdf-sdk: the one open last, or the first the profile shows when it hides that one.
+                PanelId::from(app.side_panel_to_open().unwrap_or(app.last_right))
             } else {
                 PanelId::parse(name).ok_or("panel must be \"tools\", \"toolbar\", \"side\" or a side panel's name")?
             })
@@ -834,6 +854,13 @@ pub fn command(app: &mut PdfCraftApp, reset: bool, params: &Value) -> Result<Val
         None | Some(Value::Null) => None,
         Some(value) => Some(edge_param(value.as_str().unwrap_or_default(), "edge")?),
     };
+    // free-pdf-sdk: a panel the profile hides doesn't open (`panel:<name>`, `ui:tools_panel`).
+    if let Some(panel) = panel
+        && open == Some(true)
+        && !profile_shows(app, panel)
+    {
+        return Err(format!("the profile doesn't allow the {} panel", params.get("panel").and_then(Value::as_str).unwrap_or_default()));
+    }
     if let Some(panel) = panel {
         if let Some(open) = open {
             show_panel(app, panel, open)?;
@@ -848,10 +875,20 @@ pub fn command(app: &mut PdfCraftApp, reset: bool, params: &Value) -> Result<Val
     Ok(json!({ "side_panels": state(app) }))
 }
 
+/// free-pdf-sdk: whether the profile shows `panel`: a side panel by its name (`panel:<name>`), the Tools panel unless
+/// it hides it (`ui:tools_panel`).
+fn profile_shows(app: &PdfCraftApp, panel: PanelId) -> bool {
+    match panel {
+        PanelId::Tools => app.profile.shows_part(crate::profile::parts::TOOLS_PANEL),
+        panel => panel.side().is_none_or(|side| app.profile.shows_panel(side)),
+    }
+}
+
 /// `ui.dock.apply {action}`: one dock action applied to the workspace under the panels' permissions.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn dock_method(app: &mut PdfCraftApp, method: &str, params: &Value) -> Option<Result<Value, String>> {
-    dock_rpc::dock_method(Arc::make_mut(&mut app.dock), &*app.dock_specs, false, method, params)
+    let locked = app.profile.lock_layout;
+    dock_rpc::dock_method(Arc::make_mut(&mut app.dock), &*app.dock_specs, locked, method, params)
 }
 
 /// The framework's dock table is the desktop's (`craft::automation::dock`): the web answers no dock method.

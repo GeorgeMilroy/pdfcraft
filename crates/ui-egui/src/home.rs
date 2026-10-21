@@ -39,7 +39,8 @@ enum Asked {
 }
 
 /// Recommended actions use the compact cards, followed by the file picker.
-fn recommended_grid(ui: &mut egui::Ui, groups: &[&'static ToolGroup], asked: &RefCell<Vec<Asked>>) {
+/// free-pdf-sdk: the Open file tile shows when `open_file` (the profile allows opening files).
+fn recommended_grid(ui: &mut egui::Ui, groups: &[&'static ToolGroup], open_file: bool, asked: &RefCell<Vec<Asked>>) {
     let out = TileGrid::<usize>::new(tl!("Recommended tools").to_string())
         .activate(ActivateOn::Click)
         .natural_height(true)
@@ -47,7 +48,7 @@ fn recommended_grid(ui: &mut egui::Ui, groups: &[&'static ToolGroup], asked: &Re
         .caption(CaptionPlace::None)
         .aspect(2.0)
         .zoom(GridZoom::Fixed(1.05))
-        .show_items(ui, &Tools(groups.len() + 1), &mut |key, _| {
+        .show_items(ui, &Tools(groups.len() + usize::from(open_file)), &mut |key, _| {
             if let Some(g) = groups.get(*key) {
                 let description =
                     g.sections.first().map(|s| s.items.iter().take(3).map(|i| tl!(i.label)).collect::<Vec<_>>().join(" · ")).unwrap_or_default();
@@ -60,7 +61,7 @@ fn recommended_grid(ui: &mut egui::Ui, groups: &[&'static ToolGroup], asked: &Re
         if let CollectionEvent::Activate(key) = event {
             if let Some(g) = groups.get(key) {
                 asked.borrow_mut().push(Asked::Select(g.id));
-            } else if key == groups.len() {
+            } else if open_file && key == groups.len() {
                 asked.borrow_mut().push(Asked::Open);
             }
         }
@@ -140,18 +141,27 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let pinned_folders = app.pinned_folders(&Env::of(ui));
 
     // A tool group the profile hides is neither pinned nor recommended.
-    let shown = |g: &&'static ToolGroup| !app.profile.hides_group(g.id);
+    let shown = |g: &&'static ToolGroup| app.shows_tool_group(g.id);
     let pinned_tools: Vec<&'static ToolGroup> = app.pinned_tools.iter().filter_map(|id| catalog::group(id)).filter(shown).collect();
     let recommended: Vec<&'static ToolGroup> =
         RECOMMENDED.iter().filter(|id| !app.is_tool_pinned(id)).filter_map(|id| catalog::group(id)).filter(shown).collect();
-    // A white-label brand may leave the community out (crate::brand).
-    let community_card = brand::current().community_links && !app.community_card_closed;
+    // A white-label brand may leave the community out (crate::brand), and so may a profile.
+    let links: Vec<&pdfcraft_engine::links::Link> = pdfcraft_engine::links::LINKS.iter().filter(|l| app.profile.allows_id(l.command)).collect();
+    let community_card = brand::current().community_links && !app.community_card_closed && !links.is_empty();
+    // free-pdf-sdk: what else the profile allows on Home: opening files, recent files, pinning tools (a preference)
+    // and folders, and the Pinned Tools section while it shows a group to pin.
+    let open_file = app.profile.allows_id("file.open");
+    let recent = app.profile.allows_id("file.open_recent");
+    let pin_tools = app.profile.allows_id("app.preferences");
+    let pinnable = catalog::TOOL_GROUPS.iter().any(|g| app.shows_tool_group(g.id));
+    #[cfg(not(target_arch = "wasm32"))]
+    let pin_folders = app.profile.allows_id("file.pin_folder") && open_file;
     let asked = RefCell::new(Vec::new());
 
     // PLAN: assumed fields `recent_view: RecentView` and `recent_sort: RecentSort` on PdfCraftApp (pdf-hub-w1).
     let (mut view, mut sort) = (app.recent_view, app.recent_sort);
     let mut screen = StartScreen::new(craft::ui::contract::Bind::bound(&mut view), craft::ui::contract::Bind::bound(&mut sort), &files)
-        .max_recent(app.recent_limit)
+        .max_recent(if recent { app.recent_limit } else { 0 })
         // Production's start screen: heading-strength section titles (Clear recent beside Recent) and the pinned
         // folders above the recent files.
         .heading_sections()
@@ -177,7 +187,7 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                         });
                         let _ = Text::new(tl!("Get help, share feedback and follow development on Discord.").to_string()).show(ui);
                         Row::new().wrap(true).show(ui, |ui, _| {
-                            for (i, link) in pdfcraft_engine::links::LINKS.iter().enumerate() {
+                            for (i, link) in links.iter().enumerate() {
                                 let label = if i == 0 { tl!("Join our Discord") } else { tl!(link.label) };
                                 let variant = if i == 0 { craft::theme::Variant::PRIMARY } else { craft::theme::Variant::SECONDARY };
                                 if clicked(&Button::new(label.to_string()).variant(variant).icon(IconId::new(link.icon)).show(ui)) {
@@ -190,21 +200,25 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             }
             Stack::new().label(tl!("Recommended tools")).fill_width().surface(SurfaceKind::Raised).pad(Pad::Regular).show(ui, |ui, _| {
                 let _ = Text::new(tl!("Recommended tools").to_string()).role(TypeRole::Heading).show(ui);
-                recommended_grid(ui, &recommended, &asked);
+                recommended_grid(ui, &recommended, open_file, &asked);
             });
+            if !pinnable {
+                return;
+            }
             // The heading is the page's, with "Pin a tool…" at its end, as the framework's own sections show theirs.
             let _ = Section::fixed(tl!("Pinned Tools").to_string())
                 .strength(HeaderStrength::Heading)
                 .quiet_header()
                 .header_gap(Gap::Section)
                 .controls(|ui, _| {
-                    if Button::new(tl!("Pin a tool…").to_string())
-                        .id_salt("pin-a-tool")
-                        .variant(Variant::GHOST)
-                        .icon(IconId::new("pin"))
-                        .show(ui)
-                        .clicks
-                        > 0
+                    if pin_tools
+                        && Button::new(tl!("Pin a tool…").to_string())
+                            .id_salt("pin-a-tool")
+                            .variant(Variant::GHOST)
+                            .icon(IconId::new("pin"))
+                            .show(ui)
+                            .clicks
+                            > 0
                     {
                         asked.borrow_mut().push(Asked::PinTools);
                     }
@@ -225,7 +239,9 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         });
     #[cfg(not(target_arch = "wasm32"))]
     {
-        screen = screen.pinned(&pinned_folders);
+        if pin_folders {
+            screen = screen.pinned(&pinned_folders);
+        }
     }
     let actions = screen.show(ui).actions;
     app.recent_view = view;
@@ -233,8 +249,9 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
 
     for action in actions {
         match action {
-            StartAction::Open => app.open_dialog(),
-            StartAction::OpenRecent(path) | StartAction::OpenPinnedFile(path) => app.open_recent(&path.to_string_lossy()),
+            StartAction::Open if open_file => app.open_dialog(),
+            StartAction::OpenRecent(path) if recent => app.open_recent(&path.to_string_lossy()),
+            StartAction::OpenPinnedFile(path) if open_file => app.open_recent(&path.to_string_lossy()),
             StartAction::RemoveRecent(path) => {
                 let path = path.to_string_lossy();
                 app.recent.retain(|r| r.path != path);
@@ -244,7 +261,7 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             }
             #[cfg(not(target_arch = "wasm32"))]
             StartAction::RevealRecent(path) | StartAction::OpenPinned(path) => crate::menus::tab_context::reveal_on_jobs(app, path),
-            StartAction::PinFolder => app.pin_folder_dialog(),
+            StartAction::PinFolder if app.profile.allows_id("file.pin_folder") => app.pin_folder_dialog(),
             StartAction::UnpinFolder(path) => app.unpin_folder(&path.to_string_lossy()),
             StartAction::FoldPinned(path) => app.pinned.toggle_collapsed(&path.to_string_lossy()),
             StartAction::ExpandPinned(path) => app.pinned.toggle_expanded(&path.to_string_lossy()),
@@ -253,8 +270,11 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     }
     for ask in asked.into_inner() {
         match ask {
-            Asked::Select(id) => app.select_tool(ui.ctx(), id),
-            Asked::Open => app.open_dialog(),
+            Asked::Select(id) => {
+                app.select_tool(ui.ctx(), id);
+            }
+            Asked::Open if open_file => app.open_dialog(),
+            Asked::Open => {}
             Asked::Unpin(id) => app.unpin_tool(id),
             // PLAN: assumed `PdfCraftApp::open_pin_tools(&mut self)` (pdf-dialogs-w9).
             Asked::PinTools => app.open_pin_tools(),

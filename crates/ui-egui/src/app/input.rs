@@ -98,9 +98,9 @@ impl PdfCraftApp {
 
     /// Opens one dropped file, from the window or from the OS's file intake: by its path when it has one, else from
     /// its bytes under `name`.
-    /// A profile that hides opening files takes no dropped files.
+    /// A profile that refuses opening files takes no dropped files.
     fn open_dropped_file(&mut self, ctx: &egui::Context, name: String, path: Option<std::path::PathBuf>, bytes: Option<std::sync::Arc<[u8]>>) {
-        if self.profile.hides("file.open") {
+        if !self.profile.allows_id("file.open") {
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -124,6 +124,13 @@ impl PdfCraftApp {
     /// selects them. Each file is read here (its bytes, else its path); one that can't be read is
     /// named and skipped by [`Self::insert_each`], the rest are inserted.
     pub(crate) fn insert_dropped(&mut self, ctx: &egui::Context, files: Vec<OsFile>, at: usize) {
+        // free-pdf-sdk: without the profile's page editing they open as documents, as anywhere else in the window.
+        if !self.allows_page_drop() {
+            for file in files {
+                self.open_dropped_file(ctx, file.name, file.path, file.bytes);
+            }
+            return;
+        }
         let read: Vec<DroppedRead> = files
             .into_iter()
             .map(|file| {
@@ -139,6 +146,11 @@ impl PdfCraftApp {
         let Some(view) = self.active.and_then(|i| self.views.get_mut(i)) else { return };
         view.insert_at = Some(at);
         self.insert_each(ctx, read);
+    }
+
+    /// free-pdf-sdk: whether the profile lets dropped files be inserted as pages (`Pages`, `page.insert`).
+    pub(crate) fn allows_page_drop(&self) -> bool {
+        self.profile.allows_feature(crate::features::Feature::Pages) && self.profile.allows_id("page.insert")
     }
 }
 

@@ -25,6 +25,16 @@ impl Mode {
             _ => None,
         }
     }
+
+    /// The tool group the workspace opens on, if it has its own.
+    pub(crate) fn tool_group(self) -> Option<&'static str> {
+        match self {
+            Self::Edit => Some("edit"),
+            Self::Convert => Some("export"),
+            Self::Sign => Some("fill_sign"),
+            Self::AllTools | Self::Read => None,
+        }
+    }
 }
 
 /// What the left panel shows.
@@ -95,6 +105,41 @@ pub enum QuickTool {
     /// Edit ▸ Column Select: drag a rectangle to select only the text inside it (#740). The
     /// Select tool does the same while Alt/Option is held at the start of a drag.
     ColumnSelect,
+}
+
+impl QuickTool {
+    /// The command that arms the tool, which the profile must allow; `None` for Select and Hand.
+    pub(crate) fn command(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Select | Self::Hand => return None,
+            Self::Comment(t) => t.command(),
+            Self::Measure(t) => match t {
+                measure_ui::Tool::Distance => "measure.distance",
+                measure_ui::Tool::Perimeter => "measure.perimeter",
+                measure_ui::Tool::Area => "measure.area",
+                measure_ui::Tool::Calibrate => "measure.scale",
+            },
+            Self::Crop => "page.crop",
+            Self::EnhanceCamera => "ocr.enhance_camera",
+            Self::Fill(t) => t.command(),
+            Self::Field(t) => t.command(),
+            Self::Redact => "redact.mark",
+            Self::AddText => "edit.text",
+            Self::EditText => "edit.edit_text",
+            Self::Stamp(_) | Self::CustomStamp(_) => "comment.stamp",
+            Self::Link => "edit.link",
+            Self::SignArea { certify } => {
+                if certify {
+                    "sign.certify"
+                } else {
+                    "sign.digital"
+                }
+            }
+            Self::MarqueeZoom => "view.marquee_zoom",
+            Self::Snapshot => "edit.snapshot",
+            Self::ColumnSelect => "edit.column_select",
+        })
+    }
 }
 
 /// Delete pages: the document and pages (0-based) the confirmation would delete, and the

@@ -67,9 +67,11 @@ pub(crate) fn shell(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
 /// documents; the Combine files tab takes its own through its veil.
 fn window_body(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let mut dropped = None;
-    let organize = app.active_ids().is_some_and(|(index, id)| {
-        app.session.get(id).is_some_and(|doc| doc.allows_assembly()) && app.views.get(index).is_some_and(|view| view.organize)
-    });
+    // free-pdf-sdk: files the profile won't insert as pages open as documents (`PdfCraftApp::insert_dropped`).
+    let organize = app.allows_page_drop()
+        && app.active_ids().is_some_and(|(index, id)| {
+            app.session.get(id).is_some_and(|doc| doc.allows_assembly()) && app.views.get(index).is_some_and(|view| view.organize)
+        });
     let veil = DropVeil::new(tl!("Drop to open the files"));
     let veil = if organize { veil.positional() } else { veil };
     let _ = veil.show_with_files(ui, |ui, files| {
@@ -105,24 +107,44 @@ fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     };
     // The button names the choice it shows; a click steps to the next one.
     let theme_label = format!("{}: {theme_label}", tl!("Display theme"));
+    // free-pdf-sdk: only the buttons whose commands the profile allows, and Home unless it hides Home.
+    let theme_command = ThemeChoice::NextMode.command();
+    let profile = &app.profile;
+    let (discord, shortcuts, preferences) =
+        (profile.allows_id("help.discord"), profile.allows_id("help.shortcuts"), profile.allows_id("app.preferences"));
+    // free-pdf-sdk: the theme button steps through View ▸ Display theme's modes, shown while the profile allows one.
+    let theme_mode = ["view.theme.system", "view.theme.light", "view.theme.dark"].into_iter().any(|id| profile.allows_id(id));
+    let (theme, home_button) = (profile.allows_id(&theme_command.id) && theme_mode, profile.shows_part(crate::profile::parts::HOME));
     let out = TitleBar::new()
         .trailing(|ui, _| {
             // A white-label brand may leave the community out (crate::brand).
-            if crate::brand::current().community_links {
-                Button::command("help.discord").label("Discord").icon(IconId::new("messages-square")).tooltip(tl!("Join the ArtCraft Discord")).show(ui);
+            if crate::brand::current().community_links && discord {
+                Button::command("help.discord")
+                    .label("Discord")
+                    .icon(IconId::new("messages-square"))
+                    .tooltip(tl!("Join the ArtCraft Discord"))
+                    .show(ui);
             }
-            IconButton::command(IconId::new("circle-help"), "help.shortcuts").show(ui);
-            let theme_button = IconButton::command(IconId::new(theme_icon), ThemeChoice::NextMode.command()).label(theme_label.clone()).show(ui);
-            let opener = theme_button.response().clone();
-            Menu::context(tl!("Appearance"), &opener).show(ui, |ui, _| {
-                let appearance = CommandRef::with_params("app.preferences", serde_json::json!({ "tab": "appearance" }));
-                MenuItem::command(appearance).label(tl!("Appearance settings…")).show(ui);
-            });
-            IconButton::command(IconId::new("settings"), "app.preferences").show(ui);
+            if shortcuts {
+                IconButton::command(IconId::new("circle-help"), "help.shortcuts").show(ui);
+            }
+            if theme {
+                let theme_button = IconButton::command(IconId::new(theme_icon), theme_command.clone()).label(theme_label.clone()).show(ui);
+                let opener = theme_button.response().clone();
+                if preferences {
+                    Menu::context(tl!("Appearance"), &opener).show(ui, |ui, _| {
+                        let appearance = CommandRef::with_params("app.preferences", serde_json::json!({ "tab": "appearance" }));
+                        MenuItem::command(appearance).label(tl!("Appearance settings…")).show(ui);
+                    });
+                }
+            }
+            if preferences {
+                IconButton::command(IconId::new("settings"), "app.preferences").show(ui);
+            }
         })
         .show(ui, |ui, _| {
             let home = app.active.is_none() && !app.combine_showing();
-            if IconButton::new(IconId::new(HOME_ICON)).label(tl!("Home")).selected(home).show(ui).clicked() {
+            if home_button && IconButton::new(IconId::new(HOME_ICON)).label(tl!("Home")).selected(home).show(ui).clicked() {
                 app.active = None;
                 app.combine_tab.focused = false;
             }

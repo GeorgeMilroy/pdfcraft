@@ -17,6 +17,10 @@ use crate::PdfCraftApp;
 
 /// Shows the rail's view cluster; nothing without an active document or a current page to view.
 pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut Ui) {
+    // free-pdf-sdk: the profile may hide the rail (`ui:rail`).
+    if !app.profile.shows_part(crate::profile::parts::RAIL) {
+        return;
+    }
     ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| controls(app, ui));
 }
 
@@ -26,6 +30,14 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui) {
     let page_count = doc.info.pages.len();
     let labels: Vec<String> = doc.info.pages.iter().map(|p| p.label.clone()).collect();
     let rail_on_right = app.rail_side == DockSide::End;
+    // free-pdf-sdk: the rail's page navigation and zoom controls as the profile shows them (`ui:rail_page_nav`,
+    // `ui:rail_zoom`), the commands it allows, and no rail move in a locked layout.
+    let (navigation, zoom_controls) =
+        (app.profile.shows_part(crate::profile::parts::RAIL_PAGE_NAV), app.profile.shows_part(crate::profile::parts::RAIL_ZOOM));
+    let shows = |id: &str| app.shows_command(id);
+    let (previous_view, next_view) = (navigation && shows("view.previous_view"), navigation && shows("view.next_view"));
+    let display_rows: Vec<&str> = DISPLAY_ROWS.into_iter().filter(|id| shows(id)).collect();
+    let rail_move = !app.profile.lock_layout;
     let Some(view) = app.views.get_mut(index) else { return };
     let current = view.current();
     // Without a current page there is nothing to view or zoom.
@@ -39,6 +51,58 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui) {
     // Taken once, in the pass that shows the field, also while the field is not focused.
     let reselect = std::mem::take(&mut view.page_input_reselect);
     let input_id = view.page_input_id();
+    if navigation {
+        page_box(ui, view, &labels, field_size, reselect, input_id);
+        let label = labels.get(current).map_or("", String::as_str);
+        // Out of range (an empty document) reads "Page 0 of 0", never past the end.
+        let shown = if current < page_count { current + 1 } else { page_count };
+        let of = crate::i18n::fmt(crate::i18n::t("Page {p} of {n}"), &[("p", &shown.to_string()), ("n", &page_count.to_string())]);
+        Text::new(super::page_position(current, page_count, label)).role(TypeRole::Caption).tooltip(of).show(ui);
+    }
+
+    if previous_view {
+        IconButton::command(IconId::new("chevron_left"), "view.previous_view").show(ui);
+    }
+    if next_view {
+        IconButton::command(IconId::new("chevron_right"), "view.next_view").show(ui);
+    }
+    if navigation {
+        IconButton::command(IconId::new("chevron_up"), "view.previous_page").show(ui);
+        IconButton::command(IconId::new("chevron_down"), "view.next_page").show(ui);
+    }
+
+    if zoom_controls {
+        zoom_cluster(ui, view, page_size, field_size, &display_rows);
+    }
+
+    if !rail_move {
+        return;
+    }
+    if rail_on_right {
+        IconButton::command(IconId::new("panel_left"), "view.rail.left").show(ui);
+    } else {
+        IconButton::command(IconId::new("panel_right"), "view.rail.right").show(ui);
+    }
+}
+
+/// The rows of the Page display menu, each shown when the profile shows its command.
+const DISPLAY_ROWS: [&str; 12] = [
+    "view.layout.single",
+    "view.layout.two_up",
+    "view.continuous",
+    "view.page_gaps",
+    "view.layout.cover",
+    "view.fit_width_scrolling",
+    "view.fit_one_page",
+    "view.zoom.actual_size",
+    "view.zoom.page_level",
+    "view.fit_visible",
+    "view.read_mode",
+    "view.full_screen",
+];
+
+/// The page box: the current page's label, which takes a page to go to.
+fn page_box(ui: &mut Ui, view: &mut crate::DocView, labels: &[String], field_size: egui::Vec2, reselect: bool, input_id: egui::Id) {
     let (field_rect, _) = ui.allocate_exact_size(field_size, egui::Sense::hover());
     let edit = TextField::new("Current page", Bind::bound(&mut view.page_input))
         .id(input_id)
@@ -52,7 +116,7 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui) {
     }
     if edit.submitted {
         let typed = view.page_input.clone();
-        view.go_to_typed(&typed, &labels);
+        view.go_to_typed(&typed, labels);
         view.page_input_draft = false;
     }
     if edit.escaped {
@@ -64,18 +128,10 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui) {
         view.page_input_draft = false;
         view.page_input = view.current_page_label(labels.get(view.current()).map(String::as_str));
     }
+}
 
-    let label = labels.get(current).map_or("", String::as_str);
-    // Out of range (an empty document) reads "Page 0 of 0", never past the end.
-    let shown = if current < page_count { current + 1 } else { page_count };
-    let of = crate::i18n::fmt(crate::i18n::t("Page {p} of {n}"), &[("p", &shown.to_string()), ("n", &page_count.to_string())]);
-    Text::new(super::page_position(current, page_count, label)).role(TypeRole::Caption).tooltip(of).show(ui);
-
-    IconButton::command(IconId::new("chevron_left"), "view.previous_view").show(ui);
-    IconButton::command(IconId::new("chevron_right"), "view.next_view").show(ui);
-    IconButton::command(IconId::new("chevron_up"), "view.previous_page").show(ui);
-    IconButton::command(IconId::new("chevron_down"), "view.next_page").show(ui);
-
+/// Zoom, fit, rotation and the Page display menu.
+fn zoom_cluster(ui: &mut Ui, view: &mut crate::DocView, page_size: Size, field_size: egui::Vec2, display_rows: &[&str]) {
     // The percent suffix and three digits need the rail's full width, not an icon button's width.
     let zoom_size = egui::vec2(ui.available_width(), field_size.y);
     let (zoom_rect, _) = ui.allocate_exact_size(zoom_size, egui::Sense::hover());
@@ -93,27 +149,8 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui) {
     let display_icon = if view.view.display == PageDisplay::Single { "file-text" } else { "columns-2" };
     let display = IconButton::new(IconId::new(display_icon)).label("Page display").popup(PopupKind::Menu).show(ui);
     Menu::new("Page display").opened_by(&display.response, Trigger::Press).show(ui, |ui, _| {
-        for command in [
-            "view.layout.single",
-            "view.layout.two_up",
-            "view.continuous",
-            "view.page_gaps",
-            "view.layout.cover",
-            "view.fit_width_scrolling",
-            "view.fit_one_page",
-            "view.zoom.actual_size",
-            "view.zoom.page_level",
-            "view.fit_visible",
-            "view.read_mode",
-            "view.full_screen",
-        ] {
-            MenuItem::command(command).show(ui);
+        for command in display_rows {
+            MenuItem::command(*command).show(ui);
         }
     });
-
-    if rail_on_right {
-        IconButton::command(IconId::new("panel_left"), "view.rail.left").show(ui);
-    } else {
-        IconButton::command(IconId::new("panel_right"), "view.rail.right").show(ui);
-    }
 }

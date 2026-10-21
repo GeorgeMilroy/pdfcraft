@@ -146,8 +146,10 @@ impl PdfCraftApp {
         let dirty = front.is_some_and(|i| self.has_unsaved_work(i));
         let mark = if dirty { " •" } else { "" };
         let titled = |name: Option<String>| {
-            name.or_else(|| self.combine_showing().then(|| tl!("Combine files").to_owned()))
-                .map_or_else(|| crate::brand::current().window_title(None), |name| crate::brand::current().window_title(Some(&format!("{name}{mark}"))))
+            name.or_else(|| self.combine_showing().then(|| tl!("Combine files").to_owned())).map_or_else(
+                || crate::brand::current().window_title(None),
+                |name| crate::brand::current().window_title(Some(&format!("{name}{mark}"))),
+            )
         };
         let title = titled(front.and_then(|i| crate::canvas::tab_label(self, i)));
         // The web page's title is what an embedding host reads to tell which file opened, so it
@@ -542,11 +544,12 @@ impl PdfCraftApp {
     }
 
     /// Fields are being edited (Prepare a form or its Calculation order is open, or a field tool
-    /// is picked), unless the form is being previewed.
+    /// is picked), unless the form is being previewed, and the profile lets forms be designed.
     pub fn is_preparing(&self) -> bool {
         ((self.left_open() && matches!(self.left, LeftPanel::Tool("form") | LeftPanel::CalculationOrder))
             || matches!(self.quick_tool, QuickTool::Field(_)))
             && !self.form_preview
+            && self.profile.allows_feature(crate::features::Feature::FormDesign)
     }
 
     pub fn active_ids(&self) -> Option<(usize, DocId)> {
@@ -816,6 +819,9 @@ impl PdfCraftApp {
                 self.quick_tool = QuickTool::Select;
             }
         }
+        // Whatever set it (the control channel, a host assigning the profile), nothing the
+        // profile refuses stays open or armed.
+        self.enforce_profile(Some(ctx));
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.poll_pending_opens(ctx);

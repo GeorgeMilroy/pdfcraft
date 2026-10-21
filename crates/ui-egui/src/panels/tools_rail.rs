@@ -19,7 +19,8 @@ use crate::{Mode, PdfCraftApp};
 /// Where the rail shows this pass: `Some(true)` at the end edge, `Some(false)` at the start edge, `None` for no rail.
 pub(crate) fn side(app: &PdfCraftApp) -> Option<bool> {
     // A read-only profile keeps the app in Read mode, without tools to bring back.
-    let wanted = app.profile.tools_rail && !app.profile.read_only;
+    // Nor is there a Tools panel to bring back when the profile hides it (`ui:tools_panel`).
+    let wanted = app.profile.tools_rail && !app.profile.read_only && app.profile.shows_part(crate::profile::parts::TOOLS_PANEL);
     // Beside a document, while the panel is closed or Read mode hides it. Full screen and a document that hides the
     // window's controls show neither the panel nor the rail.
     let hidden = !app.left_open() || app.mode == Mode::Read;
@@ -47,7 +48,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         Divider::horizontal().show(ui);
         Stack::new().fill().scroll(Scroll::vertical()).show(ui, |ui, _| {
             ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                for g in TOOL_GROUPS.iter().filter(|g| !app.profile.hides_group(g.id)) {
+                for g in TOOL_GROUPS.iter().filter(|g| app.shows_tool_group(g.id)) {
                     let icon = IconSpec::svg(IconId::new(g.icon)).data_color(tools::data_hue(g));
                     if IconButton::new(icon).label(tl!(g.label)).tooltip(tl!(g.label)).show(ui).clicked() {
                         group = Some(g.id);
@@ -65,7 +66,9 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         app.switch_mode(&ctx, Mode::AllTools, false);
     }
     match group {
-        Some(id) => app.select_tool(&ctx, id),
+        Some(id) => {
+            app.select_tool(&ctx, id);
+        }
         None => app.reveal_tools(),
     }
     ctx.request_repaint();

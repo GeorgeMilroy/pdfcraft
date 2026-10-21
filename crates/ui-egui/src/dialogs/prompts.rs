@@ -149,6 +149,17 @@ impl PdfCraftApp {
         self.prompts.delete_pages = Some(self.dialogs.open(prompt));
     }
 
+    /// free-pdf-sdk: whether a question's Proceed may still run `command`, the command it runs; "Not allowed" when it may
+    /// not. A profile change that refuses the command closes the question (`close_refused_dialogs`); this refuses an
+    /// answer given before such a change and taken after it.
+    fn proceed_allowed(&mut self, command: &str) -> bool {
+        if self.profile.allows_id(command) {
+            return true;
+        }
+        self.notify(tl!("Not allowed"));
+        false
+    }
+
     /// One pass over the document prompts: takes each open prompt's answer, cancels a prompt whose question is
     /// gone, then opens the prompts that are pending. An answer is taken once, so a second pass in a frame
     /// applies nothing twice.
@@ -167,7 +178,8 @@ impl PdfCraftApp {
             && let Some(go) = proceeded(self.dialogs.take_by_id::<StandardPrompt>(dialog))
         {
             self.prompts.revert = None;
-            if go {
+            // free-pdf-sdk: an answer taken after a profile change that refuses Revert runs nothing.
+            if go && self.proceed_allowed("file.revert") {
                 self.revert_active(ctx);
             }
         }
@@ -194,7 +206,8 @@ impl PdfCraftApp {
             && let Some(go) = proceeded(self.dialogs.take_by_id::<StandardPrompt>(dialog))
         {
             self.prompts.apply_redactions = None;
-            if go {
+            // free-pdf-sdk: an answer taken after a profile change that refuses Apply redactions runs nothing.
+            if go && self.proceed_allowed("redact.apply") {
                 crate::redact_ui::finish_apply(ctx, self);
             }
         }
@@ -202,7 +215,8 @@ impl PdfCraftApp {
             && let Some(go) = proceeded(self.dialogs.take_by_id::<StandardPrompt>(dialog))
         {
             self.prompts.sanitize = None;
-            if go {
+            // free-pdf-sdk: an answer taken after a profile change that refuses Sanitize runs nothing.
+            if go && self.proceed_allowed("redact.sanitize") {
                 crate::redact_ui::finish_sanitize(ctx, self);
             }
         }

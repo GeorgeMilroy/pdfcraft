@@ -205,12 +205,16 @@ fn enabled(app: &PdfCraftApp, ctx: &egui::Context, command: &CommandRef) -> bool
     text || match command.id.as_str() {
         QUIT => true,
         NO_RECENT => false,
-        "file.open_recent" => index.is_none_or(|i| i < app.recent.len()),
-        "file.clear_recent" => !app.recent.is_empty(),
+        "file.open_recent" => index.is_none_or(|i| i < app.recent.len()) && app.shows_command("file.open_recent"),
+        "file.clear_recent" => !app.recent.is_empty() && app.shows_command("file.clear_recent"),
         DOCUMENT => index.is_some_and(|i| i < app.views.len()),
         // macOS ⌘W closes the window when no document is open (#869).
         "file.close" if !has_doc && super::mac_shortcuts(ctx) && !cfg!(target_arch = "wasm32") => true,
         "edit.copy" if organize => enabled_id("page.copy"),
+        // Copying off the pages is the profile's Copy; a cut also takes the picture or objects
+        // off the page, an image edit.
+        "edit.copy" if !app.profile.allows_id("edit.copy") => false,
+        CUT if !organize && !(app.profile.allows_id("edit.copy") && app.profile.allows_id("edit.image")) => false,
         "edit.copy" if view.is_some_and(|v| v.session.picked_image.is_some()) => doc.is_some_and(|d| d.allows_copying()),
         "edit.copy"
             if app.is_preparing()
@@ -231,7 +235,11 @@ fn enabled(app: &PdfCraftApp, ctx: &egui::Context, command: &CommandRef) -> bool
         // ⌘V and the platform's delivered paste are this command.
         PASTE => has_doc,
         SELECT_ALL | DELETE => has_doc || app.combine_showing() && !app.combine_draft.is_empty(),
-        id if id.starts_with("view.zoom.") || id.starts_with("view.rotate.") => has_doc,
+        id if id.starts_with("view.zoom.") || id.starts_with("view.rotate.") => has_doc && app.shows_command(id),
+        // free-pdf-sdk: enabled whatever the profile hides. The runtime keeps one state for every side-panel row,
+        // without the panel parameter, so the state of the last panel in PANELS (Compare, which no SDK mode shows)
+        // would be every row's. The rows list only the panels the profile shows, and choosing another is refused
+        // (`choose_right_panel`).
         PANEL => menus::panel(command).is_some(),
         id => enabled_id(id),
     }

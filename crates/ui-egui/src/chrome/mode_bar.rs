@@ -20,24 +20,25 @@ use crate::{Mode, PdfCraftApp};
 /// The modes the strip offers. Read is a View command, not a tab.
 const MODES: [(Mode, &str); 4] = [(Mode::AllTools, "All tools"), (Mode::Edit, "Edit"), (Mode::Convert, "Convert"), (Mode::Sign, "E-Sign")];
 
-/// The mode labels, keyed by position.
-struct ModeTabs;
+/// The mode labels the profile shows, keyed by their position in [`MODES`] (free-pdf-sdk: a workspace whose tool
+/// group the profile hides has no tab).
+struct ModeTabs(Vec<usize>);
 
 impl DisplayOrder<usize> for ModeTabs {
     fn len(&self) -> usize {
-        MODES.len()
+        self.0.len()
     }
 
     fn key(&self, at: usize) -> usize {
-        at
+        self.0.get(at).copied().unwrap_or(usize::MAX)
     }
 
     fn index_of(&self, key: &usize) -> Option<usize> {
-        (*key < MODES.len()).then_some(*key)
+        self.0.iter().position(|shown| shown == key)
     }
 
     fn text(&self, at: usize) -> Option<Cow<'_, str>> {
-        MODES.get(at).map(|(_, label)| Cow::Borrowed(tl!(*label)))
+        self.0.get(at).and_then(|key| MODES.get(*key)).map(|(_, label)| Cow::Borrowed(tl!(*label)))
     }
 }
 
@@ -50,9 +51,11 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let menus = app.native_menu.is_none() && !hidden.menubar && !app.profile.hides(parts::MENU);
     // A view-only profile keeps the Read workspace: no other workspace to switch to.
     let show_modes = !app.profile.read_only && !app.profile.hides(parts::MODE_TABS);
-    // A profile that refuses printing or saving has no button for it.
+    // A profile that refuses printing, saving or the document's properties has no button for it.
     let (may_print, may_save) = (app.profile.allows_id("print.dialog"), app.profile.allows_id("file.save"));
-    let search = !app.profile.hides(parts::SEARCH);
+    let may_inspect = app.shows_command("file.properties");
+    // The search box and its palette are the profile's to hide.
+    let search = app.shows_command("view.palette");
     Row::new().show(ui, |ui, _| {
         if menus {
             // The mode bar insets its controls by the control pad. Give the menu titles the same inset.
@@ -66,6 +69,9 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         // A tab shows its tools panel. With the panel closed, no tab is selected, so the
         // framework can select the same workspace again by pointer, keyboard, or accessibility.
         let shown = MODES.iter().position(|(mode, _)| app.left_open() && *mode == app.mode);
+        let tabs = ModeTabs(
+            MODES.iter().enumerate().filter(|(_, (mode, _))| mode.tool_group().is_none_or(|id| app.shows_tool_group(id))).map(|(at, _)| at).collect(),
+        );
         Bar::new(tl!("Modes"), BarKind::Tool)
             .trailing(|ui, _| {
                 if hidden.toolbar {
@@ -78,7 +84,9 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                 }
                 // Production puts the search first and the document buttons at the right edge.
                 if document_buttons {
-                    IconButton::command(IconId::new("info"), "file.properties").show(ui);
+                    if may_inspect {
+                        IconButton::command(IconId::new("info"), "file.properties").show(ui);
+                    }
                     if may_save {
                         IconButton::command(IconId::new("save"), "file.save").show(ui);
                     }
@@ -97,8 +105,8 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                     Some(at) => strip.shown(at),
                     None => strip,
                 };
-                let out = strip
-                    .show_items(ui, &ModeTabs, &mut |key, _| Tab::new(tl!(MODES[*key % MODES.len()].1)).text_role(craft::theme::TypeRole::Label));
+                let out =
+                    strip.show_items(ui, &tabs, &mut |key, _| Tab::new(tl!(MODES[*key % MODES.len()].1)).text_role(craft::theme::TypeRole::Label));
                 for event in out.response.events {
                     if let CollectionEvent::Selection(SelectionChange::Set(keys)) = event
                         && let Some((mode, _)) = keys.last().and_then(|at| MODES.get(*at))
@@ -108,7 +116,7 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                 }
             });
     });
-    if app.palette_open {
+    if app.palette_open && search {
         let ctx = ui.ctx().clone();
         let entries = palette_entries(app, &ctx);
         CommandPalette::new(tl!("Find tools and commands"), &entries, Bind::bound(&mut app.palette_open)).show(ui);
@@ -121,7 +129,7 @@ fn palette_entries(app: &PdfCraftApp, ctx: &egui::Context) -> Vec<HelpEntry> {
     let mut entries = app.menu_bar(ctx).help_entries(crate::menus::shell_target(ctx), &crate::menus::layout_options());
     // The menus' commands are the ones the profile allows (`menu_bar`); a hidden tool group and a hidden item are left
     // out too.
-    for group in TOOL_GROUPS.iter().filter(|group| !app.profile.hides_group(group.id)) {
+    for group in TOOL_GROUPS.iter().filter(|group| app.shows_tool_group(group.id)) {
         if group.availability == Availability::Ready {
             let select = CommandRef::with_params("tool.group", serde_json::json!({ "group": group.id }));
             entries.push(HelpEntry::new(select, tl!(group.label)).with_path([tl!("Tool")]));
@@ -131,6 +139,7 @@ fn palette_entries(app: &PdfCraftApp, ctx: &egui::Context) -> Vec<HelpEntry> {
                 if item.availability == Availability::Ready
                     && pdfcraft_engine::commands::command(item.command).is_none()
                     && app.profile.allows_id(item.command)
+                    && app.profile.shows_item(item)
                 {
                     entries.push(HelpEntry::new(item.command, tl!(item.label)).with_path([tl!(group.label)]));
                 }

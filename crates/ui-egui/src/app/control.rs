@@ -23,6 +23,7 @@ impl PdfCraftApp {
     ///
     /// This is the seed of the UI control channel (M3.9): the same verbs become `ui.set` calls.
     pub fn set_option(&mut self, ctx: &egui::Context, key: &str, value: &str) -> Result<(), String> {
+        let organize = self.shows_command("page.organize");
         let view = self.active.and_then(|i| self.views.get_mut(i));
         match (key, view) {
             ("hotbar-tools", _) => self.hotbar.set_tools(value)?,
@@ -83,6 +84,9 @@ impl PdfCraftApp {
                     "none" => None,
                     other => return Err(format!("unknown panel {other}")),
                 };
+                if panel.is_some_and(|p| !self.profile.shows_panel(p)) {
+                    return Err(format!("the profile doesn't allow the {value} panel"));
+                }
                 self.set_right(panel);
             }
             ("mode", _) => {
@@ -107,7 +111,9 @@ impl PdfCraftApp {
             }
             ("tool", _) => {
                 let g = pdfcraft_engine::catalog::group(value).ok_or_else(|| format!("unknown tool {value}"))?;
-                self.select_tool(ctx, g.id);
+                if !self.select_tool(ctx, g.id) {
+                    return Err(format!("the profile doesn't allow the {value} tool"));
+                }
             }
             ("left", _) => self.set_left_open(value != "closed"),
             ("home", _) => {
@@ -118,6 +124,11 @@ impl PdfCraftApp {
             }
             // Discarded first: `sign` and `certify` start a draft that the discard would wipe.
             ("dialog", _) => {
+                // Refused before anything opens: `sign` and `certify` start a draft.
+                let commands = dialog_commands(value.split_once(':').map_or(value, |(name, _)| name));
+                if !commands.is_empty() && !commands.iter().any(|id| self.profile.allows_id(id)) {
+                    return Err(format!("the profile doesn't allow the {value} dialog"));
+                }
                 dialogs::discard_inactive_password_drafts(self);
                 self.open_dialog_named(ctx, value)?;
             }
@@ -127,7 +138,12 @@ impl PdfCraftApp {
                 self.all_tools_expanded = value != "collapsed";
             }
             // The palette opens empty: typing reaches it through the runtime's input, as a user's.
-            ("palette", _) => self.palette_open = true,
+            ("palette", _) => {
+                if !self.shows_command("view.palette") {
+                    return Err("the profile doesn't allow the palette".into());
+                }
+                self.palette_open = true;
+            }
             ("page", Some(v)) => v.go_to_page(value.parse::<usize>().map_err(|e| e.to_string())?.saturating_sub(1)),
             ("zoom", Some(v)) => {
                 let zoom = DocView::parse_zoom_percent(value).ok_or("zoom must be a percentage above 0")?;
@@ -223,6 +239,8 @@ impl PdfCraftApp {
             ("organize", Some(v)) => {
                 if value == "off" {
                     v.organize = false;
+                } else if !organize {
+                    return Err("the profile doesn't allow the page grid".into());
                 } else {
                     v.open_organize();
                 }
@@ -330,7 +348,7 @@ impl PdfCraftApp {
             ("notice", Some(v)) => v.notice_dismissed = value == "off",
             ("quick", _) => {
                 // `--quick select|hand|note|freetext|highlight|underline|strikeout|ink|line|arrow|square|circle`
-                self.quick_tool = match value {
+                let tool = match value {
                     "select" => QuickTool::Select,
                     measure if measure.starts_with("measure-") => QuickTool::Measure(
                         measure_ui::Tool::from_name(measure.trim_start_matches("measure-")).ok_or_else(|| format!("unknown tool {measure}"))?,
@@ -371,10 +389,17 @@ impl PdfCraftApp {
                     }
                     other => {
                         let t = comments::CommentTool::from_command(&format!("comment.{other}")).ok_or_else(|| format!("unknown tool {other}"))?;
+                        if !self.profile.allows_id(t.command()) {
+                            return Err(format!("the profile doesn't allow the {value} tool"));
+                        }
                         self.comment_prefs.group_tool[t.group()] = t;
                         QuickTool::Comment(t)
                     }
                 };
+                if tool.command().is_some_and(|id| !self.profile.allows_id(id)) {
+                    return Err(format!("the profile doesn't allow the {value} tool"));
+                }
+                self.quick_tool = tool;
             }
             ("author", _) => self.comment_prefs.author = value.to_string(),
             ("folder-collapsed", _) => self.set_folder_collapsed(value)?,
@@ -565,6 +590,47 @@ impl PdfCraftApp {
             _ => self.open_about(craft::ui::patterns::form_dialogs::AboutTab::default()),
         }
         Ok(())
+    }
+}
+
+/// The commands whose dialog `ui.set dialog <name>` opens; the profile must allow one of them.
+/// Empty for `none`, for a comment's properties (gated where the comment is chosen) and for the
+/// names that run their command, which checks the profile itself.
+fn dialog_commands(name: &str) -> &'static [&'static str] {
+    match name {
+        // One dialog with tabs: either command opens it.
+        "properties" | "security" | "fonts" | "custom" | "advanced" | "space-audit" => &["file.properties", "protect.properties"],
+        "shortcuts" => &["help.shortcuts"],
+        "split" => &["page.split"],
+        "protect" => &["protect.password"],
+        "page-boxes" => &["page.boxes"],
+        "header-footer" => &["edit.header_footer"],
+        "watermark" => &["edit.watermark"],
+        "background" => &["edit.background"],
+        "printer-marks" => &["prepress.marks"],
+        "export-image" => &["export.image"],
+        "word-count" => &["file.word_count"],
+        "export-text" => &["export.text"],
+        "export-all-images" => &["export.all_images"],
+        "accessibility-options" => &["a11y.check"],
+        "recognize-text" => &["ocr.recognize"],
+        "enhance-scan" => &["ocr.enhance"],
+        "js-console" => &["tools.js_console"],
+        "document-js" => &["tools.document_js"],
+        "preferences" => &["app.preferences"],
+        "compare-files" => &["doc.compare"],
+        "action-wizard" => &["actions.wizard"],
+        "pdfa" => &["standards.pdfa"],
+        "signature" => &["sign.fill.signature", "sign.fill.initials", "sign.fill.signature.change", "sign.fill.initials.change"],
+        "optimize" => &["optimize.advanced"],
+        "sign" => &["sign.digital"],
+        "certify" => &["sign.certify"],
+        "number-pages" => &["page.number"],
+        "convert-colours" => &["prepress.convert_colors"],
+        "field-properties" => &["form.field.properties"],
+        "none" | "comment-props" | "fix-hairlines" | "page-properties" | "page.rotate_dialog" => &[],
+        // `about`, and any other name, opens About.
+        _ => &["help.about"],
     }
 }
 

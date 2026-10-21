@@ -49,6 +49,8 @@ struct StripEntry {
 /// The strip of `place`: its tabs (with group pills) in pane order, then (main strip only) Combine files.
 pub(crate) fn strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place) {
     let (entries, seen_groups, has_combine) = build_strip_entries(app, ui, place);
+    // free-pdf-sdk: the Open button, when the profile allows opening files.
+    let app_may_open = app.profile.allows_id("file.open");
     let selected = if place == Place::Main && app.combine_showing() {
         Some(StripTab::Combine)
     } else {
@@ -97,7 +99,7 @@ pub(crate) fn strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place) {
         })
     };
 
-    let shown = show_strip_row(ui, place, entries.len(), make_strip, show_strip);
+    let shown = show_strip_row(ui, place, entries.len(), app_may_open, make_strip, show_strip);
     let Ok(output) = shown else { return };
     let group_rects = paint_group_overlays(app, ui, &output.tab_rects);
     let response = output.response.response.clone();
@@ -109,6 +111,8 @@ pub(crate) fn strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place) {
 fn build_strip_entries(app: &mut PdfCraftApp, ui: &egui::Ui, place: Place) -> (Vec<StripEntry>, HashSet<TabGroupId>, bool) {
     let mut entries: Vec<StripEntry> = Vec::new();
     let mut seen_groups: HashSet<TabGroupId> = HashSet::new();
+    // free-pdf-sdk: tabs close only when the profile allows closing documents.
+    let closable = app.profile.allows_id("file.close");
 
     for index in app.tabs_in(place) {
         let Some(view) = app.views.get(index) else { continue };
@@ -148,7 +152,7 @@ fn build_strip_entries(app: &mut PdfCraftApp, ui: &egui::Ui, place: Place) -> (V
             key: StripTab::View(view.pane.key),
             label: name,
             modified: doc.dirty,
-            closable: !view.pinned,
+            closable: closable && !view.pinned,
             tooltip,
             icon: view.pinned.then(|| IconId::new("pin")),
         });
@@ -161,7 +165,7 @@ fn build_strip_entries(app: &mut PdfCraftApp, ui: &egui::Ui, place: Place) -> (V
         }
     }
 
-    let has_combine = place == Place::Main && app.combine_tab.open;
+    let has_combine = place == Place::Main && app.combine_tab.open && app.profile.allows_id("page.combine");
     if has_combine {
         entries.push(StripEntry {
             key: StripTab::Combine,
@@ -180,6 +184,7 @@ fn show_strip_row<'a>(
     ui: &mut egui::Ui,
     place: Place,
     item_count: usize,
+    may_open: bool,
     mut make_strip: impl FnMut() -> TabStrip<'a, StripTab>,
     mut show_strip: impl FnMut(&mut egui::Ui, TabStrip<'a, StripTab>) -> TabStripOutput<StripTab>,
 ) -> Result<TabStripOutput<StripTab>, egui::Response> {
@@ -218,8 +223,13 @@ fn show_strip_row<'a>(
             }
         };
         let builder = egui::UiBuilder::new().max_rect(room).layout(layout);
+        // free-pdf-sdk: no Open button when the profile refuses opening files.
         let shown_open = ui.scope_builder(builder, |ui| {
-            Button::command("file.open").variant(craft::theme::Variant::GHOST).icon(IconId::new("plus")).show(ui).response.rect
+            if may_open {
+                Button::command("file.open").variant(craft::theme::Variant::GHOST).icon(IconId::new("plus")).show(ui).response.rect
+            } else {
+                egui::Rect::from_min_size(ui.cursor().min, egui::Vec2::ZERO)
+            }
         });
         let drawn = shown_open.response.rect.width();
         let open = shown_open.inner;
@@ -447,6 +457,14 @@ fn show_tab_context_menu(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place,
     let Some(tab) = app.panes.tab_menu.filter(|(menu_place, _)| *menu_place == place).map(|(_, key)| key) else {
         return;
     };
+    // free-pdf-sdk: the rows the profile allows: closing (file.close), reopening (file.open), and arranging tabs
+    // (the app feature); no menu when it allows none.
+    let (close, reopen, arrange) =
+        (app.profile.allows_id("file.close"), app.profile.allows_id("file.open"), app.profile.allows_feature(crate::features::Feature::App));
+    if !(close || reopen || arrange) {
+        app.panes.tab_menu = None;
+        return;
+    }
     let view_idx = app.tab_with_key(tab);
     let view = view_idx.and_then(|i| app.views.get(i));
     let doc = view.map(|v| v.id);
@@ -472,7 +490,7 @@ fn show_tab_context_menu(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place,
         };
 
         // Grouping options (Edge standard)
-        if let Some(current_gid) = current_group {
+        if let Some(current_gid) = current_group.filter(|_| arrange) {
             if MenuItem::new(tl!("Remove from group").to_string()).show(ui).ran {
                 chosen = Some(Action::RemoveFromGroup(tab));
             }
@@ -485,7 +503,7 @@ fn show_tab_context_menu(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place,
                     }
                 });
             }
-        } else {
+        } else if arrange {
             if MenuItem::new(tl!("Add tab to new group").to_string()).show(ui).ran {
                 chosen = Some(Action::AddToNewGroup(tab));
             }
@@ -504,32 +522,39 @@ fn show_tab_context_menu(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place,
             }
         }
 
-        ui.separator();
+        if arrange {
+            ui.separator();
 
-        // Pinning (Edge standard)
-        let pin_label = if is_pinned { tl!("Unpin tab") } else { tl!("Pin tab") }.to_string();
-        if MenuItem::new(pin_label).show(ui).ran {
-            chosen = Some(Action::TogglePin(tab));
+            // Pinning (Edge standard)
+            let pin_label = if is_pinned { tl!("Unpin tab") } else { tl!("Pin tab") }.to_string();
+            if MenuItem::new(pin_label).show(ui).ran {
+                chosen = Some(Action::TogglePin(tab));
+            }
+
+            // Duplicate tab (Edge standard)
+            if MenuItem::new(tl!("Duplicate tab").to_string()).show(ui).ran {
+                chosen = Some(Action::Duplicate(tab));
+            }
+
+            ui.separator();
         }
 
-        // Duplicate tab (Edge standard)
-        if MenuItem::new(tl!("Duplicate tab").to_string()).show(ui).ran {
-            chosen = Some(Action::Duplicate(tab));
+        if close {
+            if MenuItem::new(tl!("Close Tab").to_string()).show(ui).ran {
+                chosen = Some(Action::Close(tab));
+            }
+            if MenuItem::new(tl!("Close other tabs").to_string()).enabled(has_other_closable).show(ui).ran {
+                chosen = Some(Action::CloseOthers(tab));
+            }
+            if MenuItem::new(tl!("Close tabs to the right").to_string()).enabled(has_tabs_to_right).show(ui).ran {
+                chosen = Some(Action::CloseToRight(tab));
+            }
         }
-
-        ui.separator();
-
-        if MenuItem::new(tl!("Close Tab").to_string()).show(ui).ran {
-            chosen = Some(Action::Close(tab));
-        }
-        if MenuItem::new(tl!("Close other tabs").to_string()).enabled(has_other_closable).show(ui).ran {
-            chosen = Some(Action::CloseOthers(tab));
-        }
-        if MenuItem::new(tl!("Close tabs to the right").to_string()).enabled(has_tabs_to_right).show(ui).ran {
-            chosen = Some(Action::CloseToRight(tab));
-        }
-        if MenuItem::new(tl!("Reopen Closed Tab").to_string()).enabled(can_reopen).show(ui).ran {
+        if reopen && MenuItem::new(tl!("Reopen Closed Tab").to_string()).enabled(can_reopen).show(ui).ran {
             chosen = Some(Action::Reopen);
+        }
+        if !arrange {
+            return;
         }
         ui.separator();
         if MenuItem::new(tl!("Split right").to_string()).show(ui).ran {
