@@ -1,7 +1,7 @@
 use craft::review::ui::thread::{NOTE_POPUP_LIMITS, NoteDrafts, NotePopup, NotePopupMessage};
 use craft::ui::contract::overlay::PlacementKind;
 
-use super::state::PageCx;
+use super::state::{KindGate, PageCx};
 use super::{Annotation, CommentPrefs, DocInfo, DocView, Edit, Rect};
 
 /// A comment with a pop-up window of its own: not a text box, a Fill & Sign mark, a reply or a
@@ -109,6 +109,7 @@ fn messages(
     tops: &std::collections::HashMap<(usize, usize), (usize, usize)>,
     a: &Annotation,
     allowed: bool,
+    kinds: KindGate,
 ) -> (Vec<Owned>, (usize, usize)) {
     let key = (a.page, a.index);
     let replies: Vec<&Annotation> = info
@@ -138,7 +139,8 @@ fn messages(
         text: holder.contents.clone().unwrap_or_default(),
         modified: modified_seconds(a),
         depth: 0,
-        editable: allowed && !holder.locked,
+        // free-pdf-sdk: and the profile lets the comment's kind change.
+        editable: allowed && !holder.locked && kinds.changes(a),
     }];
     let (nodes, roots) = nest(&thread(key, &replies));
     let mut ordered = Vec::with_capacity(nodes.len());
@@ -166,7 +168,11 @@ fn messages(
 /// place and size are saved with the comment when a move or resize ends, and × closes it. Returns the edits
 /// to apply (one, or a batch when a gesture both saves typed text and closes). Hidden comments show none.
 /// `hovered` is the comment the page body reports under the pointer; its connector shows while it is.
+/// free-pdf-sdk: `kinds` are the comment kinds the profile lets change: another's window is read only (no text to
+/// type, no Reply, Close, move or resize: closing or moving it changes the comment), and replies need comment threads.
 // PLAN: pdf-canvas-w8 passes `hovered` from the page body's `PageParts` output.
+// free-pdf-sdk: upstream's seven arguments and `kinds`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn note_popups(
     ui: &mut egui::Ui,
     view: &mut DocView,
@@ -174,6 +180,7 @@ pub(crate) fn note_popups(
     prefs: &CommentPrefs,
     hidden: bool,
     allowed: bool,
+    kinds: KindGate,
     hovered: Option<(usize, usize)>,
 ) -> Option<Edit> {
     let mut edits: Vec<Edit> = Vec::new();
@@ -184,7 +191,7 @@ pub(crate) fn note_popups(
     let max = limits.max.unwrap_or(egui::Vec2::splat(f32::MAX));
     let clamp = |s: egui::Vec2| s.max(limits.min).min(max);
     for (page, xf) in view.page_xforms() {
-        let pcx = PageCx { page, xf: &xf, info, prefs, allowed, hidden };
+        let pcx = PageCx { page, xf: &xf, info, prefs, allowed, kinds, hidden };
         let shown: Vec<&Annotation> =
             info.annotations.iter().filter(|a| !hidden && a.page == page && has_popup(a) && a.popup.is_some_and(|p| p.open)).collect();
         for a in shown {
@@ -195,7 +202,8 @@ pub(crate) fn note_popups(
             let side = |lo: f32, hi: f32| Some((hi - lo).abs()).filter(|v| v.is_finite()).unwrap_or(0.0);
             let saved = clamp(egui::vec2(side(p.rect[0], p.rect[2]), side(p.rect[1], p.rect[3])));
             let rect = Rect::from_min_size(placed.left_top(), saved);
-            let (owned, holder) = messages(info, &tops, a, allowed);
+            let (owned, holder) = messages(info, &tops, a, allowed, kinds);
+            let changes = allowed && kinds.changes(a);
             let msgs: Vec<NotePopupMessage<'_>> = owned
                 .iter()
                 .map(|m| NotePopupMessage {
@@ -220,12 +228,16 @@ pub(crate) fn note_popups(
                 None => String::new(),
             };
             let drafts: &mut NoteDrafts = view.session.comments.popup_drafts.entry((page, a.index)).or_default();
-            let mut window = NotePopup::new(popup_id, window_label, rect, &msgs, drafts).color(color).selected(selected).now(now).allowed(allowed);
+            // free-pdf-sdk: `changes`: the window's one switch also gives it Reply, Close, move and resize, and closing
+            // or moving it changes the comment, so a comment of a kind the profile refuses gets none of them, as its
+            // locked card in the Comments panel takes no reply.
+            let mut window = NotePopup::new(popup_id, window_label, rect, &msgs, drafts).color(color).selected(selected).now(now).allowed(changes);
             if let Some(mark) = mark {
                 window = window.anchor(mark, hovered == Some((page, a.index)));
             }
             let out = window.show(ui);
-            if out.closed {
+            // free-pdf-sdk: closing changes the comment (its pop-up's `/Open`), as moving the window does.
+            if out.closed && kinds.changes(a) {
                 edits.push(Edit::SetAnnotationPopup { page, index: a.index, rect: None, open: Some(false) });
             }
             if let Some(text) = out.body {
@@ -236,13 +248,14 @@ pub(crate) fn note_popups(
                 }
             }
             if let Some((id, text)) = out.reply
+                && kinds.threads()
                 && let Some(m) = owned.iter().find(|m| m.id == id)
                 && !text.trim().is_empty()
             {
                 edits.push(Edit::ReplyToAnnotation { page: m.key.0, index: m.key.1, text: text.trim().to_string(), author: prefs.author.clone() });
             }
             if let Some((at, kind)) = out.placed
-                && allowed
+                && changes
             {
                 let resized = match kind {
                     PlacementKind::Size(_) => true,

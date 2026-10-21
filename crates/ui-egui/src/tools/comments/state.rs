@@ -494,8 +494,72 @@ pub(crate) struct PageCx<'a> {
     pub prefs: &'a CommentPrefs,
     /// The document allows commenting.
     pub allowed: bool,
+    /// free-pdf-sdk: the comment kinds the profile lets change; a comment of another kind stays put.
+    pub kinds: KindGate,
     /// Comments are hidden (Hide all comments): nothing to select.
     pub hidden: bool,
+}
+
+/// The feature that owns an existing comment, from its kind ([`crate::features::annotation_feature`]).
+pub(crate) fn feature_of(a: &Annotation) -> crate::features::Feature {
+    crate::features::annotation_feature(&a.subtype, a.intent.as_deref(), a.fill_sign)
+}
+
+/// free-pdf-sdk: the comments the profile lets change: those whose kind's feature ([`feature_of`]) it allows. A comment
+/// of another kind is locked on the page (no handles, no move, no delete) and its menus leave the changes out. The
+/// default lets every kind change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct KindGate(crate::features::FeatureSet);
+
+impl KindGate {
+    /// The kinds `profile` lets change (its view-only and comments-only switches included).
+    pub(crate) fn of(profile: &crate::profile::UiProfile) -> Self {
+        Self(crate::features::Feature::ALL.into_iter().filter(|f| profile.allows_feature(*f)).collect())
+    }
+
+    /// Whether the profile lets `a` change.
+    pub(crate) fn changes(self, a: &Annotation) -> bool {
+        self.0.contains(feature_of(a))
+    }
+
+    /// Whether replies show: they are part of a comment thread.
+    pub(crate) fn threads(self) -> bool {
+        self.0.contains(crate::features::Feature::Comments)
+    }
+}
+
+impl Default for KindGate {
+    fn default() -> Self {
+        Self(crate::features::FeatureSet::all())
+    }
+}
+
+/// What a comment's menus may offer: the profile hides what it refuses, and the document's
+/// permissions grey out what they don't allow.
+#[derive(Clone, Copy)]
+pub(crate) struct MenuGate<'a> {
+    pub profile: &'a crate::profile::UiProfile,
+    /// The document allows commenting.
+    pub allowed: bool,
+    /// The document allows copying text.
+    pub can_copy: bool,
+}
+
+impl MenuGate<'_> {
+    /// Whether the profile lets `a` change: the feature of its kind is on.
+    pub(crate) fn changes(&self, a: &Annotation) -> bool {
+        self.profile.allows_feature(feature_of(a))
+    }
+
+    /// Whether replies and review status show: they are part of a comment thread.
+    pub(crate) fn threads(&self) -> bool {
+        self.profile.allows_feature(crate::features::Feature::Comments)
+    }
+
+    /// Whether Copy text shows: the profile allows copying (the document's permission greys it).
+    pub(crate) fn copies(&self) -> bool {
+        self.profile.allows_id("edit.copy")
+    }
 }
 
 impl PageCx<'_> {

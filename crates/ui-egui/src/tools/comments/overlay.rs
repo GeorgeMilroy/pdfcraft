@@ -13,7 +13,7 @@ use egui::{Color32, Pos2, Rect, Response, Vec2, vec2};
 use pdfcraft_engine::CommentOutline as O;
 
 use super::bridge::{self, PageMap};
-use super::state::Settling;
+use super::state::{KindGate, Settling};
 use super::tool::PastePlacement;
 use super::{CommentPrefs, DocInfo, QuickTool, color32};
 use crate::canvas::PageSession;
@@ -28,6 +28,8 @@ pub(crate) struct Hover {
     pub pick: (f64, f64),
     /// The document allows commenting.
     pub allowed: bool,
+    /// free-pdf-sdk: the comment kinds the profile lets change.
+    pub kinds: KindGate,
 }
 
 /// Paints the page's comments: the annotation overlay over the pages `body` places, the outline of the comment a
@@ -45,8 +47,8 @@ pub(crate) fn show(
     hover: Hover,
 ) {
     let map = PageMap::new(info, body.pages, rotation, body.view);
-    let all = bridge::annotations(info, &map, QuickTool::Select, hover.allowed);
-    let reached = bridge::annotations(info, &map, tool, hover.allowed);
+    let all = bridge::annotations(info, &map, QuickTool::Select, hover.allowed, hover.kinds);
+    let reached = bridge::annotations(info, &map, tool, hover.allowed, hover.kinds);
     let markers = bridge::markers(info, &map, hover.pick.1);
     let in_flight = session.comments.tool.in_flight();
     let selected: Vec<AnnotationId> = session

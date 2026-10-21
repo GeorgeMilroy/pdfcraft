@@ -15,7 +15,7 @@ use craft::review::{Annotation as Marked, AnnotationEdit, AnnotationId, Annotati
 
 use super::geometry::{CARET_SIZE, frame, on_text, reshapable, resizable};
 use super::popups::has_popup;
-use super::state::{CommentView, Composer, ComposerKind, PageCx};
+use super::state::{CommentView, Composer, ComposerKind, KindGate, PageCx};
 use super::{Annotation, CommentPrefs, CommentTool, DocInfo, Edit, LineEnding, NewAnnotation, PageInfo, QuickTool, Shape, tool_for_default};
 // PLAN: assumed `PagePart::new(owner, page, shape: Vec<egui::Rect>, layer)` with `.passes_drag()`, `.tip(String)` and
 // `.cursor(CursorIcon)`, and `Owner::Comment { index }` (pdf-canvas-w9, `canvas/page_parts.rs`).
@@ -254,7 +254,7 @@ pub(crate) fn rgb8(c: [f32; 3]) -> [u8; 3] {
 /// to its shape.
 // PLAN: `DocInfo` carries no ink strokes, opacity or line width, and the image signatures' aspect lives in the view's
 // signature drag: `strokes` is empty, opacity 1 and width 1, and `aspect` is only a drawn signature's box.
-pub(super) fn marked(map: &PageMap<'_>, a: &Annotation, members: &[&Annotation], allowed: bool) -> Option<Marked> {
+pub(super) fn marked(map: &PageMap<'_>, a: &Annotation, members: &[&Annotation], allowed: bool, kinds: KindGate) -> Option<Marked> {
     let info = map.info;
     let page = info.pages.get(a.page)?;
     let kind = kind_of(&info.annotations, a);
@@ -305,7 +305,8 @@ pub(super) fn marked(map: &PageMap<'_>, a: &Annotation, members: &[&Annotation],
         opacity: 1.0,
         stroke_width: 1.0,
         text: a.contents.clone().unwrap_or_default(),
-        locked: a.locked || !allowed,
+        // free-pdf-sdk: a comment of a kind the profile refuses stays put too: no handles, no move, no delete.
+        locked: a.locked || !allowed || !kinds.changes(a),
         aspect: drawn_signature.then(|| rect.width() / rect.height()),
         handle_rule,
     })
@@ -324,7 +325,7 @@ fn reach(tool: QuickTool) -> Option<fn(&Annotation) -> bool> {
 
 /// Every comment on the placed pages that `tool` reaches, except pop-ups. A group (`/RT /Group`, or a Replace Text
 /// pair) is one annotation under its primary's id with its members' shapes joined to it.
-pub(crate) fn annotations(info: &DocInfo, map: &PageMap<'_>, tool: QuickTool, allowed: bool) -> Vec<Marked> {
+pub(crate) fn annotations(info: &DocInfo, map: &PageMap<'_>, tool: QuickTool, allowed: bool, kinds: KindGate) -> Vec<Marked> {
     let Some(pick) = reach(tool) else { return Vec::new() };
     let all = &info.annotations;
     let primaries = pdfcraft_render::group_primaries(all);
@@ -338,7 +339,7 @@ pub(crate) fn annotations(info: &DocInfo, map: &PageMap<'_>, tool: QuickTool, al
         all.iter().enumerate().filter(|(_, a)| a.is_comment() && a.subtype != "Popup" && map.shows(a.page) && pick(a)).collect();
     // In paint order (`/Annots`), not the inspection's: the framework takes the last listed as the topmost.
     shown.sort_by_key(|(_, a)| (a.page, a.index));
-    shown.into_iter().filter_map(|(i, a)| marked(map, a, members.get(&i).map_or(&[][..], Vec::as_slice), allowed)).collect()
+    shown.into_iter().filter_map(|(i, a)| marked(map, a, members.get(&i).map_or(&[][..], Vec::as_slice), allowed, kinds)).collect()
 }
 
 fn marker_boxes(map: &PageMap<'_>, anns: &[Marked], icon_side: f64) -> Vec<(AnnotationId, Rect)> {
@@ -347,7 +348,7 @@ fn marker_boxes(map: &PageMap<'_>, anns: &[Marked], icon_side: f64) -> Vec<(Anno
 
 /// The markers of commented text markup, in document units, an `icon_side` square.
 pub(crate) fn markers(info: &DocInfo, map: &PageMap<'_>, icon_side: f64) -> Vec<(AnnotationId, Rect)> {
-    marker_boxes(map, &annotations(info, map, QuickTool::Select, true), icon_side)
+    marker_boxes(map, &annotations(info, map, QuickTool::Select, true, KindGate::default()), icon_side)
 }
 
 /// Whether `tool` shows tips at all: not with Fill & Sign, whose placement stays clear, and not while drawing
@@ -402,7 +403,7 @@ pub(crate) fn parts(
     let Some(screen) = pointer else { return Vec::new() };
     let Some(page) = map.page_at(screen) else { return Vec::new() };
     let Some(at) = map.to_page(page, screen) else { return Vec::new() };
-    let anns: Vec<Marked> = annotations(info, map, QuickTool::Select, true).into_iter().filter(|a| a.page == page).collect();
+    let anns: Vec<Marked> = annotations(info, map, QuickTool::Select, true, KindGate::default()).into_iter().filter(|a| a.page == page).collect();
     let markers = marker_boxes(map, &anns, icon_side);
     let Some(id) = pick_at(&anns, at, tolerance, icon_side, &markers) else { return Vec::new() };
     let Some(found) = anns.iter().find(|a| a.id == id) else { return Vec::new() };
@@ -473,7 +474,7 @@ fn targets(edit: &AnnotationEdit, id: AnnotationId) -> bool {
 /// Where the in-flight `edit` leaves `a`, as a user-space rectangle, when it is `a`'s: what the live image, the
 /// handles and the released edit all draw.
 pub(super) fn edited_user_rect(map: &PageMap<'_>, a: &Annotation, edit: &AnnotationEdit) -> Option<[f32; 4]> {
-    let own = marked(map, a, &[], true)?;
+    let own = marked(map, a, &[], true, KindGate::default())?;
     if !targets(edit, own.id) {
         return None;
     }
@@ -585,10 +586,25 @@ fn delete_edit(raw: Vec<(usize, usize)>, info: &DocInfo) -> Option<Edit> {
 
 /// The edit that deletes every selected comment, and clears the selection. A group's member picked on the page, with
 /// its group the selection alone, goes by itself, as Acrobat deletes the member clicked ([`CommentView::target`]).
-pub(crate) fn delete_selected(cv: &mut CommentView, info: &DocInfo) -> Option<Edit> {
+/// free-pdf-sdk: nothing is deleted, and the selection stays, while a comment it would take is of a kind `kinds`
+/// refuses ([`delete_refused`]).
+pub(crate) fn delete_selected(cv: &mut CommentView, info: &DocInfo, kinds: KindGate) -> Option<Edit> {
+    // free-pdf-sdk: the profile's check first.
+    if delete_refused(cv, info, kinds) {
+        return None;
+    }
     let raw = if cv.selection().len() <= 1 { cv.target().into_iter().collect() } else { cv.selection() };
     cv.clear_selection();
     delete_edit(raw, info)
+}
+
+/// free-pdf-sdk: whether deleting the selection would take a comment of a kind `kinds` refuses: the group member
+/// picked on the page while its group is the selection alone ([`CommentView::target`]), else any selected comment.
+/// The framework sees such a comment as locked and deletes the others, so the Delete key the comment tool takes
+/// (`take_edits`), Edit > Delete and the page menu's Delete all ask this first and then delete nothing.
+pub(crate) fn delete_refused(cv: &CommentView, info: &DocInfo, kinds: KindGate) -> bool {
+    let raw: Vec<(usize, usize)> = if cv.selection().len() <= 1 { cv.target().into_iter().collect() } else { cv.selection() };
+    raw.iter().any(|(page, index)| engine(info, *page, *index).is_some_and(|a| !kinds.changes(a)))
 }
 
 fn erased(ids: &[AnnotationId], path: &[Point], radius: f64, map: &PageMap<'_>, info: &DocInfo) -> Option<Edit> {
