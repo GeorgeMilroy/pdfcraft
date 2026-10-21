@@ -425,3 +425,88 @@ fn menus_leave_out_what_the_profile_refuses() {
     }
     assert!(!ids.iter().any(|i| i == "file.open" || i == "page.delete" || i == "app.preferences"));
 }
+
+fn hiding(ids: &[&str]) -> UiProfile {
+    UiProfile { hidden: ids.iter().map(|s| s.to_string()).collect(), ..UiProfile::default() }
+}
+
+#[test]
+fn a_dialog_stays_open_while_any_command_that_opens_it_is_allowed() {
+    // Properties: either command opens it, and its tabs switch inside it.
+    for hidden in ["protect.properties", "file.properties"] {
+        for tab in ["properties", "security"] {
+            let mut h = harness(hiding(&[hidden]));
+            h.set_option("dialog", tab).unwrap();
+            h.run_steps(3);
+            assert!(crate::support::dialog_open(&h), "{tab} closed with {hidden} hidden");
+        }
+    }
+    // Properties, the signature pad (the signature or the initials, placed or changed) and signing (digital or
+    // certifying) each close when none of their commands is allowed any more.
+    let cases: [(&str, &[&str], &[&str]); 3] = [
+        ("security", &["file.properties"], &["file.properties", "protect.properties"]),
+        (
+            "signature",
+            &["sign.fill.signature"],
+            &["sign.fill.signature", "sign.fill.initials", "sign.fill.signature.change", "sign.fill.initials.change"],
+        ),
+        ("sign", &["sign.digital"], &["sign.digital", "sign.certify"]),
+    ];
+    let open = |h: &Harness<'_, PdfCraftApp>| crate::support::dialog_open(h) || h.state().sign_draft.is_some();
+    for (name, some, all) in cases {
+        let mut h = harness(UiProfile::default());
+        h.set_option("dialog", name).unwrap();
+        h.run_steps(3);
+        assert!(open(&h), "{name} opens");
+        h.state_mut().set_profile(hiding(some));
+        h.run_steps(3);
+        assert!(open(&h), "{name} closed with only {some:?} hidden");
+        h.state_mut().set_profile(hiding(all));
+        h.run_steps(3);
+        assert!(!open(&h), "{name} stays open with none of its commands allowed");
+    }
+}
+
+#[test]
+fn a_refused_dialog_request_leaves_the_open_dialog_alone() {
+    use craft::ui::patterns::form_dialogs::HostedAbout;
+    let mut h = harness(hiding(&["page.split"]));
+    h.set_option("dialog", "about").unwrap();
+    h.run_steps(2);
+    assert!(h.set_option("dialog", "split").is_err());
+    h.run_steps(2);
+    assert!(h.state().dialogs.is_open::<HostedAbout>(), "the refusal changed nothing");
+    // Certifying is its own command; the run-command names are refused up front too.
+    let mut h = harness(hiding(&["sign.certify", "page.properties"]));
+    assert!(h.set_option("dialog", "certify").is_err());
+    assert!(h.set_option("dialog", "page-properties").is_err());
+    h.run_steps(2);
+    assert!(h.state().sign_draft.is_none() && !crate::support::dialog_open(&h));
+}
+
+#[test]
+fn a_workspace_whose_tools_the_profile_hides_is_left() {
+    let mut h = harness(UiProfile::default());
+    h.set_option("mode", "edit").unwrap();
+    h.run_steps(2);
+    assert_eq!(h.state().mode, Mode::Edit, "the default profile keeps it");
+    h.state_mut().set_profile(hiding(&["group:edit"]));
+    // Left at the next frame, as the editing tool it puts down is.
+    h.run_steps(2);
+    assert_eq!(h.state().mode, Mode::AllTools, "a profile change leaves it");
+    assert!(h.set_option("mode", "edit").is_err(), "and it can't be chosen again");
+    assert_eq!(h.state().mode, Mode::AllTools);
+    let mut h = harness(UiProfile { comments_only: true, ..UiProfile::default() });
+    assert!(h.set_option("mode", "edit").is_err());
+    assert!(h.set_option("mode", "sign").is_ok(), "Fill & Sign marks are comments");
+}
+
+#[test]
+fn recent_files_on_home_need_file_open() {
+    let recent = |profile: UiProfile| {
+        let h = harness_with(profile, false);
+        shown(&h, "Recent")
+    };
+    assert!(recent(UiProfile::default()));
+    assert!(!recent(hiding(&["file.open"])));
+}

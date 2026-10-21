@@ -620,6 +620,9 @@ pub struct PdfCraftApp {
     pub(crate) script_pending: Option<script_dialog::Pending>,
     /// The JavaScript dialog open (the console, the document's scripts), if any.
     pub js_dialog: Option<js_dialogs::JsDialog>,
+    /// Enable Acrobat JavaScript as the user set it, while a profile without JavaScript holds
+    /// scripts off in the session (`None` otherwise).
+    js_held: Option<bool>,
     pub a11y: a11y_ui::A11yState,
     pub(crate) tags_state: tags_ui::State,
     /// Rules skipped by hand, for the document they were skipped in.

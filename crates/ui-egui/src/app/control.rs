@@ -91,6 +91,9 @@ impl PdfCraftApp {
             }
             ("mode", _) => {
                 let mode = Mode::parse(value).unwrap_or(Mode::AllTools);
+                if !self.allows_mode(mode) {
+                    return Err(format!("the profile doesn't allow the {value} mode"));
+                }
                 self.mode_override = Some(mode);
                 self.mode = mode;
                 // As switch_mode: another workspace puts the expanded All tools view away.
@@ -594,8 +597,7 @@ impl PdfCraftApp {
 }
 
 /// The commands whose dialog `ui.set dialog <name>` opens; the profile must allow one of them.
-/// Empty for `none`, for a comment's properties (gated where the comment is chosen) and for the
-/// names that run their command, which checks the profile itself.
+/// Empty for `none` and for a comment's properties (gated where the comment is chosen).
 fn dialog_commands(name: &str) -> &'static [&'static str] {
     match name {
         // One dialog with tabs: either command opens it.
@@ -628,7 +630,11 @@ fn dialog_commands(name: &str) -> &'static [&'static str] {
         "number-pages" => &["page.number"],
         "convert-colours" => &["prepress.convert_colors"],
         "field-properties" => &["form.field.properties"],
-        "none" | "comment-props" | "fix-hairlines" | "page-properties" | "page.rotate_dialog" => &[],
+        // These run their command; refused here too, so a refusal changes nothing.
+        "fix-hairlines" => &["prepress.hairlines"],
+        "page-properties" => &["page.properties"],
+        "page.rotate_dialog" => &["page.rotate_dialog"],
+        "none" | "comment-props" => &[],
         // `about`, and any other name, opens About.
         _ => &["help.about"],
     }

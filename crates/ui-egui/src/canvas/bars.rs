@@ -57,9 +57,9 @@ pub(super) enum Notice {
 /// drawn; the default profile allows them all.
 #[derive(Clone, Copy)]
 pub(super) struct NoticeOffers {
-    /// Reload (the file changed on disk): the profile may save.
+    /// Reload (the file changed on disk): it drops the unsaved changes, as File ▸ Revert does.
     pub reload: bool,
-    /// Signature panel.
+    /// Signature panel: the panel shows and the profile allows its command.
     pub signatures: bool,
     /// JavaScript Console.
     pub console: bool,
@@ -72,11 +72,11 @@ pub(super) struct NoticeOffers {
 impl NoticeOffers {
     pub(super) fn of(profile: &crate::profile::UiProfile) -> Self {
         Self {
-            reload: profile.allows_save(),
-            signatures: profile.shows_panel(crate::RightPanel::Signatures),
+            reload: profile.allows_id("file.revert"),
+            signatures: profile.shows_panel(crate::RightPanel::Signatures) && profile.allows_id("sign.panel"),
             console: profile.allows_id("tools.js_console"),
             properties: profile.allows_id("file.properties"),
-            unlock: profile.allows_feature(crate::features::Feature::Security),
+            unlock: profile.allows_id("protect.unlock"),
         }
     }
 }

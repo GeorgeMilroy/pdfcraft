@@ -341,7 +341,7 @@ fn summary(report: &Report) -> String {
 /// free-pdf-sdk: what the profile lets the Accessibility panel offer.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PanelOffers {
-    /// Checking (`a11y.check`): its options.
+    /// Checking (`a11y.check`): Check again and its options.
     pub check: bool,
     /// The report, a file written beside the document (Download).
     pub report: bool,
@@ -381,7 +381,7 @@ pub(crate) fn panel(ui: &mut Ui, state: &mut A11yState, doc: DocId, offers: Pane
     let failed = report.count(Status::Failed);
     let manual = report.count(Status::Manual);
     Text::new(summary(report)).shade(Shade::Muted).show(ui);
-    if Button::new(tl!("Check again")).show(ui).response().clicked() {
+    if offers.check && Button::new(tl!("Check again")).show(ui).response().clicked() {
         action = Some(PanelAction::CheckAgain);
     }
     if offers.report && Button::new(tl!("Report")).show(ui).response().clicked() {
@@ -499,9 +499,14 @@ pub(crate) fn panel(ui: &mut Ui, state: &mut A11yState, doc: DocId, offers: Pane
         entries.extend([
             Entry::new(String::from("skip"), tl!("Skip Rule")).enabled(status != Some(Status::Skipped)),
             Entry::new(String::from("explain"), tl!("Explain")),
-            Entry::separator(),
-            Entry::new(String::from("again"), tl!("Check Again")),
         ]);
+        // The rule only above rows that show.
+        if offers.check || offers.report {
+            entries.push(Entry::separator());
+        }
+        if offers.check {
+            entries.push(Entry::new(String::from("again"), tl!("Check Again")));
+        }
         if offers.report {
             entries.push(Entry::new(String::from("report"), tl!("Show Report")));
         }
@@ -513,7 +518,7 @@ pub(crate) fn panel(ui: &mut Ui, state: &mut A11yState, doc: DocId, offers: Pane
             Some("fix") if offers.fix => action = Some(PanelAction::Fix(rule)),
             Some("skip") => action = Some(PanelAction::Skip(rule)),
             Some("explain") => *explain = if *explain == Some(rule) { None } else { Some(rule) },
-            Some("again") => action = Some(PanelAction::CheckAgain),
+            Some("again") if offers.check => action = Some(PanelAction::CheckAgain),
             Some("report") if offers.report => action = Some(PanelAction::ShowReport),
             Some("options") if offers.check => action = Some(PanelAction::Options),
             _ => {}
@@ -638,7 +643,8 @@ impl PdfCraftApp {
     // PLAN: takes `ctx` for the dialogs it opens; pdf-chrome-w13 passes `ui.ctx()` from `panels/right.rs`.
     pub(crate) fn a11y_action(&mut self, ctx: &egui::Context, index: usize, action: PanelAction) {
         match action {
-            PanelAction::CheckAgain => self.run_accessibility_check(),
+            PanelAction::CheckAgain if self.profile.allows_id("a11y.check") => self.run_accessibility_check(),
+            PanelAction::CheckAgain => {}
             PanelAction::Options if self.profile.allows_id("a11y.check") => open_a11y_options(self, ctx),
             PanelAction::Options => {}
             PanelAction::ShowReport => self.show_accessibility_report(),

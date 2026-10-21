@@ -751,13 +751,15 @@ pub(crate) struct PictureOffers {
 
 impl PictureOffers {
     pub(crate) fn of(profile: &crate::profile::UiProfile) -> Self {
+        // The command and the feature it runs under, as the panels test it.
+        let offers = |id| crate::panels::offers(profile, id);
         Self {
-            copy: profile.allows_id("edit.copy"),
-            note: profile.allows_id("comment.note"),
-            draw: profile.allows_id("comment.ink"),
-            redact: profile.allows_id("redact.mark"),
-            link: profile.allows_id("edit.link"),
-            recognize: profile.allows_id("ocr.recognize"),
+            copy: offers("edit.copy"),
+            note: offers("comment.note"),
+            draw: offers("comment.ink"),
+            redact: offers("redact.mark"),
+            link: offers("edit.link"),
+            recognize: offers("ocr.recognize"),
         }
     }
 }
@@ -881,6 +883,43 @@ fn flip_user_axis(horizontal: bool, rotation: u16) -> bool {
 mod screen_orientation_tests {
     use super::*;
     use pdfcraft_engine::ImageEdit as E;
+
+    /// free-pdf-sdk: the picture menu offers a row by its command and the feature it runs under.
+    #[test]
+    fn picture_offers_follow_the_command_and_its_feature() {
+        use crate::features::Feature;
+        let all = PictureOffers { copy: true, note: true, draw: true, redact: true, link: true, recognize: true };
+        assert_eq!(PictureOffers::of(&crate::profile::UiProfile::default()), all, "the default profile offers everything");
+        // Each row goes with its own command and the feature that command runs under: hiding the command, or a
+        // feature set without that feature, takes that row away and no other.
+        type Row = (Feature, &'static str, fn(&mut PictureOffers));
+        let rows: [Row; 6] = [
+            (Feature::Copy, "edit.copy", |o| o.copy = false),
+            (Feature::Comments, "comment.note", |o| o.note = false),
+            (Feature::Ink, "comment.ink", |o| o.draw = false),
+            (Feature::Redaction, "redact.mark", |o| o.redact = false),
+            (Feature::EditContent, "edit.link", |o| o.link = false),
+            (Feature::Ocr, "ocr.recognize", |o| o.recognize = false),
+        ];
+        for (feature, command, off) in rows {
+            let mut expected = all;
+            off(&mut expected);
+            let mut set = crate::features::FeatureSet::all();
+            set.remove(feature);
+            assert_eq!(PictureOffers::of(&crate::profile::UiProfile { features: Some(set), ..Default::default() }), expected, "without {feature:?}");
+            let hidden = crate::profile::UiProfile { hidden: [command.to_string()].into_iter().collect(), ..Default::default() };
+            assert_eq!(PictureOffers::of(&hidden), expected, "{command} hidden");
+        }
+        // Comments only keeps copying, which isn't an edit, and the comment rows; view only keeps copying alone.
+        let comments = crate::profile::UiProfile { comments_only: true, ..Default::default() };
+        assert_eq!(PictureOffers::of(&comments), PictureOffers { redact: false, link: false, recognize: false, ..all });
+        let view_only = crate::profile::UiProfile { read_only: true, ..Default::default() };
+        assert_eq!(PictureOffers::of(&view_only), PictureOffers { copy: true, ..PictureOffers::default() });
+        let mut set = crate::features::FeatureSet::all();
+        set.remove(Feature::Copy);
+        let offers = PictureOffers::of(&crate::profile::UiProfile { features: Some(set), ..Default::default() });
+        assert!(!offers.copy && offers.redact, "{offers:?}");
+    }
 
     #[test]
     fn flip_labels_follow_the_screen_axis() {

@@ -392,8 +392,8 @@ impl PdfCraftApp {
         ]);
         // Each incremental update is a revision; earlier ones open as their own document.
         let ends = doc.revision_ends();
-        // free-pdf-sdk: a revision opens as a new document tab, an app feature.
-        if ends.len() > 1 && self.profile.allows_feature(crate::features::Feature::App) {
+        // free-pdf-sdk: a revision opens as a new document tab: the app feature and a tab strip to switch to it.
+        if ends.len() > 1 && crate::sign_ui::opens_tabs(&self.profile) {
             let buttons = (1..ends.len())
                 .rev()
                 .take(12)

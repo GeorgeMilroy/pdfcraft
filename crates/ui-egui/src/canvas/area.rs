@@ -173,15 +173,6 @@ pub(crate) fn sign_tab_on_page(field: Rect, page: Rect, label_width: f32) -> Opt
     sign_tab_layout(field.intersect(page), label_width)
 }
 
-/// free-pdf-sdk: open a web address from a link or a button, unless the profile turns such links off.
-pub(super) fn follow_url(app: &mut PdfCraftApp, url: &str, origin: crate::LinkOrigin) {
-    if app.profile.external_links == Some(false) {
-        app.notify(tl!("Not allowed"));
-        return;
-    }
-    app.request_document_url(url, origin);
-}
-
 /// Run a push button's action (the ones that need no JavaScript engine).
 pub(super) fn run_button(
     app: &mut PdfCraftApp,
@@ -229,7 +220,7 @@ pub(super) fn run_button(
             "LastPage" => app.views[index].go_to_page(pages.saturating_sub(1)),
             other => app.notify_fmt("{name}: the {other} action isn't supported yet", &[("name", name), ("other", other)]),
         },
-        B::Uri(u) => follow_url(app, &u, crate::LinkOrigin::Button),
+        B::Uri(u) => app.request_document_url(&u, crate::LinkOrigin::Button),
         B::GoTo(p) => app.views[index].go_to_page(p.min(pages.saturating_sub(1))),
         B::ShowHide { fields, hide } => {
             let listed = |n: &String| fields.iter().any(|f| n == f || n.starts_with(&format!("{f}.")));

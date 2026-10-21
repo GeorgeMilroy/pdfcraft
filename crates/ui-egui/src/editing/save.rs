@@ -113,8 +113,10 @@ impl PdfCraftApp {
         after: impl FnOnce(&mut Self, &egui::Context) + 'static,
         failed: impl FnOnce(&mut Self, &egui::Context) + 'static,
     ) -> bool {
-        // A profile that refuses saving: the save cannot start.
+        // A profile that refuses saving: the save cannot start (Save in the unsaved-changes question
+        // keeps the document open).
         if !self.profile.allows_save() {
+            self.notify(tl!("Not allowed"));
             failed(self, ctx);
             return false;
         }

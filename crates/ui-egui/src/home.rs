@@ -151,7 +151,8 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     // free-pdf-sdk: what else the profile allows on Home: opening files, recent files, pinning tools (a preference)
     // and folders, and the Pinned Tools section while it shows a group to pin.
     let open_file = app.profile.allows_id("file.open");
-    let recent = app.profile.allows_id("file.open_recent");
+    // A recent file opens like any other: it needs File ▸ Open too.
+    let recent = app.profile.allows_id("file.open_recent") && open_file;
     let pin_tools = app.profile.allows_id("app.preferences");
     let pinnable = catalog::TOOL_GROUPS.iter().any(|g| app.shows_tool_group(g.id));
     #[cfg(not(target_arch = "wasm32"))]

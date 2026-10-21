@@ -102,7 +102,7 @@ enum Child {
 }
 
 /// free-pdf-sdk: what the profile lets the panel offer: Validate all (`sign.validate`), signing, trusting and exporting
-/// (digital signatures), and opening a signed version (a new document tab, an app feature).
+/// (digital signatures), and opening a signed version (a new document tab: [`super::opens_tabs`]).
 #[derive(Clone, Copy)]
 pub(crate) struct Offers {
     validate: bool,
@@ -116,7 +116,7 @@ impl Offers {
         Offers {
             validate: profile.allows_id("sign.validate"),
             manage: profile.allows_feature(Feature::DigitalSignatures),
-            open_files: profile.allows_feature(Feature::App),
+            open_files: super::opens_tabs(profile),
         }
     }
 }

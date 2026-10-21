@@ -300,8 +300,11 @@ fn tool_detail(app: &mut PdfCraftApp, ui: &mut egui::Ui, g: &'static ToolGroup) 
 }
 
 /// Whether the Tools panel shows a tool whose actions sit in a footer pinned under the body: Redact a PDF's.
+/// free-pdf-sdk: only while the profile offers Clear all or Redact all.
 pub(crate) fn has_footer(app: &PdfCraftApp) -> bool {
-    app.left == LeftPanel::Tool("redact") && !(app.active.is_some() && crate::organize_panel::showing(app))
+    app.left == LeftPanel::Tool("redact")
+        && !(app.active.is_some() && crate::organize_panel::showing(app))
+        && (offers(&app.profile, "redact.apply") || offers(&app.profile, "redact.clear"))
 }
 
 /// The Tools panel's pinned footer: Redact a PDF's mark count, Clear all and Redact all, in view while the body

@@ -129,7 +129,8 @@ impl PrefsDraft {
             ask_to_lock_signatures: app.ask_to_lock_signatures,
             date_format: app.session.date_format().to_string(),
             date_language: app.session.date_language().map(str::to_string),
-            javascript: app.session.javascript(),
+            // free-pdf-sdk: the user's preference, also while a profile without JavaScript holds scripts off.
+            javascript: app.js_held.unwrap_or(app.session.javascript()),
         }
     }
 
@@ -683,7 +684,13 @@ impl PreferencesDraft for Prefs<'_> {
         self.app.flatten_fill_sign_on_save = d.flatten_fill_sign_on_save;
         self.app.ask_to_lock_signatures = d.ask_to_lock_signatures;
 
-        self.app.session.set_javascript(d.javascript);
+        // free-pdf-sdk: while a profile without JavaScript holds scripts off, the preference waits for the feature (as a
+        // loaded one does) and scripts stay off.
+        if let Some(held) = self.app.js_held.as_mut() {
+            *held = d.javascript;
+        } else {
+            self.app.session.set_javascript(d.javascript);
+        }
         self.app.apply_selection(std::mem::take(&mut *self.selection));
 
         let defaults = self.app.view_defaults;
@@ -714,7 +721,7 @@ impl PreferencesDraft for Prefs<'_> {
 impl Prefs<'_> {
     /// free-pdf-sdk: the workspace modes the profile shows: one with its own tool group only while that group shows.
     fn offered_modes(&self) -> Table<'static, Mode> {
-        mode_table().into_iter().filter(|(mode, ..)| mode.tool_group().is_none_or(|group| self.app.shows_tool_group(group))).collect()
+        mode_table().into_iter().filter(|(mode, ..)| self.app.allows_mode(*mode)).collect()
     }
 
     fn general_page(&self) -> PageSpec<'_> {
