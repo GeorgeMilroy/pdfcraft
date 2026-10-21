@@ -356,6 +356,8 @@ pub(crate) struct MeasureTool<'a> {
     edit: Option<Edit>,
     /// The window's pointer this pass, on the canvas or not. A key's own context never has a pointer.
     pointer_at: Option<egui::Pos2>,
+    /// free-pdf-sdk: snapping is its own command (`measure.snap`); refused, the pointer measures where it is.
+    snapping: bool,
 }
 
 impl<'a> MeasureTool<'a> {
@@ -379,7 +381,14 @@ impl<'a> MeasureTool<'a> {
         }
         view.reads
             .get_or_insert_with(|| JobQueue::new(host.jobs_shared().clone(), wake, QueueOptions { name: "measure-snap", ..QueueOptions::default() }));
-        Self { view, doc, pages, tool, units, author: author.into(), edit: None, pointer_at: None }
+        Self { view, doc, pages, tool, units, author: author.into(), edit: None, pointer_at: None, snapping: true }
+    }
+
+    /// free-pdf-sdk: whether the pointer snaps to the drawing while the panel's Snap to drawing is on; the profile
+    /// refuses it with `measure.snap`.
+    pub(crate) fn snapping(mut self, on: bool) -> Self {
+        self.snapping = on;
+        self
     }
 
     /// The measurement the tool finished this pass, for the page body to apply.
@@ -396,7 +405,7 @@ impl<'a> MeasureTool<'a> {
         let displayed = self.pages.to_page(page, screen)?;
         let mut point = self.pages.to_user(page, displayed);
         let mut snap = None;
-        if self.view.snap_enabled {
+        if self.view.snap_enabled && self.snapping {
             let [vx, vy] = self.doc.measurement_to_view(page, point).ok()?;
             if let Some((snapped, kind)) =
                 snap_to_content(self.view, self.doc, page, [vx as f32, vy as f32], (space.view.zoom as f32).max(1e-6), point)
@@ -464,7 +473,8 @@ impl CanvasTool for MeasureTool<'_> {
         let Some((page, point, snap)) = self.locate(pointer.pos, cx) else { return ToolAction::Done };
         self.view.hover = Some((page, point, snap));
         self.view.hover_at = Some(pointer.pos);
-        if !takes_clicks(self.view) {
+        // free-pdf-sdk: without snapping (refused by the profile) a click never waits for the drawing.
+        if self.snapping && !takes_clicks(self.view) {
             return ToolAction::Done;
         }
         if self.view.page != Some(page) {

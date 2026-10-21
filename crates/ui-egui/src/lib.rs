@@ -632,6 +632,12 @@ pub struct PdfCraftApp {
     pub(crate) props_session: Option<properties_session::Draft>,
     /// The rows of Properties ▸ Fonts, read by the dialog each pass: the fonts are read when that tab is shown.
     pub(crate) props_fonts: std::sync::Arc<std::sync::Mutex<Vec<craft::ui::patterns::form_dialogs::PropertyRow>>>,
+    /// free-pdf-sdk: the tabs the open Document Properties shows, in strip order: those the profile allowed when it
+    /// was built ([`PropsTab::command`]).
+    pub(crate) props_tabs: Vec<PropsTab>,
+    /// free-pdf-sdk: the profile the open Document Properties was built under. Its tabs and rows follow a profile that
+    /// differs from it (`follow_profile_in_properties`).
+    pub(crate) props_profile: Option<profile::UiProfile>,
     /// Summarize Comments: sort order.
     pub summary_sort: pdfcraft_engine::SummarySort,
     /// The Summarize Comments dialog, while it is open.

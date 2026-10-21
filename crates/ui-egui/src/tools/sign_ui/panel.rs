@@ -124,12 +124,14 @@ pub(super) enum Child {
     Button(Label, PanelAction),
 }
 
-/// free-pdf-sdk: what the profile lets the panel offer: Validate all (`sign.validate`), signing, trusting and exporting
-/// (digital signatures), and opening a signed version (a new document tab: [`super::opens_tabs`]).
+/// free-pdf-sdk: what the profile lets the panel offer: Validate all (`sign.validate`), trusting and exporting
+/// (digital signatures), Sign this field… (approval signing, `sign.digital`, too), and opening a signed version (a new
+/// document tab: [`super::opens_tabs`]).
 #[derive(Clone, Copy)]
 pub(crate) struct Offers {
     validate: bool,
     manage: bool,
+    sign: bool,
     open_files: bool,
 }
 
@@ -139,6 +141,7 @@ impl Offers {
         Offers {
             validate: profile.allows_id("sign.validate"),
             manage: profile.allows_feature(Feature::DigitalSignatures),
+            sign: profile.allows_feature(Feature::DigitalSignatures) && profile.allows_id("sign.digital"),
             open_files: super::opens_tabs(profile),
         }
     }
@@ -150,7 +153,7 @@ pub(super) fn children(s: &SignatureInfo, offers: Offers) -> Vec<Child> {
     if !s.signed {
         // The writer refuses a read-only field, so the panel does not offer to sign it, and says
         // why instead of showing an empty expansion.
-        return match (offers.manage, s.read_only) {
+        return match (offers.sign, s.read_only) {
             (false, _) => Vec::new(),
             (true, true) => vec![Child::ReadOnly],
             (true, false) => vec![Child::Sign],

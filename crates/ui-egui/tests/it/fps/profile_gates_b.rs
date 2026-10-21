@@ -467,3 +467,233 @@ fn a_script_opens_no_web_page_when_the_profile_turns_links_off() {
     assert!(h.state().pending_link.is_none());
     assert_eq!(crate::support::shown_notice(&h).as_deref(), Some("Not allowed"));
 }
+
+fn hiding(ids: &[&str]) -> UiProfile {
+    UiProfile { hidden: ids.iter().map(|s| s.to_string()).collect(), ..UiProfile::default() }
+}
+
+#[test]
+fn approval_signing_and_certifying_are_each_their_own_command() {
+    let rect = Some([10.0, 10.0, 100.0, 50.0]);
+    // (hidden, certifying refused, approval signing refused)
+    for (hidden, certify_refused, sign_refused) in [("sign.digital", false, true), ("sign.certify", true, false)] {
+        for (certify, refused) in [(Some(2), certify_refused), (None, sign_refused)] {
+            let mut h = harness(hiding(&[hidden]));
+            h.start_signing(0, rect, None, certify);
+            h.run_steps(2);
+            assert_eq!(h.state().sign_draft.is_none(), refused, "{hidden} hidden, certify {certify:?}");
+            assert_eq!(crate::support::shown_notice(&h).as_deref() == Some("Not allowed"), refused, "a refusal says so");
+        }
+    }
+    // An open Sign dialog closes when the command its draft is for goes, and only then.
+    for (certify, hidden, open) in
+        [(None, "sign.digital", false), (Some(2), "sign.digital", true), (Some(2), "sign.certify", false), (None, "sign.certify", true)]
+    {
+        let mut h = harness(UiProfile::default());
+        h.start_signing(0, rect, None, certify);
+        assert!(h.state().sign_draft.is_some());
+        h.state_mut().set_profile(hiding(&[hidden]));
+        h.run_steps(2);
+        assert_eq!(h.state().sign_draft.is_some(), open, "certify {certify:?} with {hidden} hidden");
+    }
+}
+
+/// One 300×200 page with an empty signature field, "Approver".
+fn with_signature_field() -> Vec<u8> {
+    let objs = [
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Annots [4 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Approver) /Rect [20 20 280 80] /P 3 0 R /F 4 >>",
+    ];
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, o) in objs.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+    for o in offsets {
+        out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).as_bytes());
+    out
+}
+
+#[test]
+fn sign_this_field_needs_approval_signing() {
+    let offered = |profile: UiProfile| {
+        let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+            crate::support::install_runtime(&cc.egui_ctx);
+            let mut app = crate::support::test_app(crate::support::host());
+            let ctx = egui::Context::default();
+            app.set_option(&ctx, "language", "en").unwrap();
+            app.open_bytes(&ctx, "form.pdf", None, with_signature_field()).unwrap();
+            app.set_profile(profile);
+            app
+        });
+        h.run_steps(4);
+        h.set_option("panel", "signatures").unwrap();
+        h.run_steps(4);
+        let head = "Unsigned signature field: Approver";
+        assert!(shows(&h, head), "the panel lists the field");
+        h.get_by_label(head).click();
+        h.run_steps(3);
+        shows(&h, "Sign this field…")
+    };
+    assert!(offered(UiProfile::default()));
+    assert!(offered(hiding(&["sign.certify"])), "certifying is another command");
+    assert!(!offered(hiding(&["sign.digital"])));
+}
+
+/// The tabs Document Properties shows, in strip order.
+fn properties_tabs(h: &Harness<'_, PdfCraftApp>) -> Vec<&'static str> {
+    let dialog = h.get_by_role_and_label(Role::Dialog, "Document Properties");
+    ["Description", "Initial View", "Security", "Fonts", "Custom", "Advanced", "Space Audit"]
+        .into_iter()
+        .filter(|tab| dialog.query_by_role_and_label(Role::Tab, tab).is_some())
+        .collect()
+}
+
+/// The tab Document Properties shows.
+fn properties_shown(h: &Harness<'_, PdfCraftApp>) -> usize {
+    h.state().dialogs.get_by_id::<HostedParamDialog>(dialog_id("file.properties")).expect("Document Properties is open").shown_tab()
+}
+
+#[test]
+fn properties_tabs_follow_their_own_commands() {
+    let every = vec!["Description", "Initial View", "Security", "Fonts", "Custom", "Advanced", "Space Audit"];
+    let tabs = |profile: UiProfile, dialog: &str| {
+        let mut h = harness(profile);
+        h.set_option("dialog", dialog).unwrap();
+        h.run_steps(3);
+        (properties_tabs(&h), properties_shown(&h))
+    };
+    assert_eq!(tabs(UiProfile::default(), "properties"), (every.clone(), 0), "every tab by default");
+    assert_eq!(tabs(UiProfile::default(), "security"), (every.clone(), 2));
+    let without_security: Vec<_> = every.iter().copied().filter(|t| *t != "Security").collect();
+    assert_eq!(tabs(hiding(&["protect.properties"]), "fonts"), (without_security.clone(), 2), "Fonts, third of the six");
+    // One tab left: the dialog shows it without a strip.
+    let mut h = harness(hiding(&["file.properties"]));
+    h.set_option("dialog", "security").unwrap();
+    h.run_steps(3);
+    assert_eq!((properties_tabs(&h), properties_shown(&h)), (vec![], 0), "no strip for the Security tab alone");
+    assert!(shows(&h, "Security method") && !shows(&h, "Number of pages"), "the Security tab's rows, no others");
+
+    // A request for a refused tab is refused, and changes nothing.
+    let mut h = harness(hiding(&["protect.properties"]));
+    assert!(h.set_option("dialog", "security").is_err());
+    h.run_steps(2);
+    assert!(!crate::support::dialog_open(&h));
+    let mut h = harness(hiding(&["file.properties"]));
+    for refused in ["properties", "fonts", "custom", "advanced", "space-audit"] {
+        assert!(h.set_option("dialog", refused).is_err(), "{refused}");
+    }
+    assert!(!h.execute("file.properties"));
+    h.run_steps(2);
+    assert!(!crate::support::dialog_open(&h));
+
+    // A tab the profile comes to refuse gives way to one it allows, at the next frame.
+    let mut h = harness(UiProfile::default());
+    h.set_option("dialog", "security").unwrap();
+    h.run_steps(3);
+    h.state_mut().set_profile(hiding(&["protect.properties"]));
+    h.run_steps(3);
+    assert_eq!((properties_tabs(&h), properties_shown(&h)), (without_security.clone(), 0), "Description");
+    h.state_mut().set_profile(UiProfile::default());
+    h.run_steps(3);
+    assert_eq!(properties_tabs(&h), every, "and back");
+    h.set_option("dialog", "fonts").unwrap();
+    h.run_steps(2);
+    h.state_mut().set_profile(hiding(&["file.properties"]));
+    h.run_steps(3);
+    assert_eq!((properties_tabs(&h), properties_shown(&h)), (vec![], 0));
+    assert!(shows(&h, "Security method"), "the Security tab");
+    h.state_mut().set_profile(hiding(&["file.properties", "protect.properties"]));
+    h.run_steps(3);
+    assert!(!crate::support::dialog_open(&h), "closed with none of its commands allowed");
+}
+
+#[test]
+fn document_properties_rebuilds_its_rows_for_a_profile_change() {
+    // Protect using password… is a row of the Security tab: hiding its command keeps every tab.
+    let mut h = harness(UiProfile::default());
+    h.set_option("dialog", "security").unwrap();
+    h.run_steps(3);
+    assert!(shows(&h, "Protect using password…"));
+    h.state_mut().set_profile(hiding(&["protect.password"]));
+    h.run_steps(3);
+    assert!(shows(&h, "Security method") && !shows(&h, "Protect using password…"), "the Security tab without the refused button");
+    h.state_mut().set_profile(UiProfile::default());
+    h.run_steps(3);
+    assert!(shows(&h, "Protect using password…"), "and back");
+}
+
+#[test]
+fn document_properties_draws_a_profile_set_after_logic_in_the_same_frame() {
+    // A host like free-pdf-sdk's viewer: it runs the app's logic, then sets the profile, then draws.
+    struct ProfileHost {
+        app: PdfCraftApp,
+        next: Option<UiProfile>,
+    }
+    impl eframe::App for ProfileHost {
+        fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+            eframe::App::raw_input_hook(&mut self.app, ctx, raw);
+        }
+        fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+            eframe::App::logic(&mut self.app, ctx, frame);
+            if let Some(profile) = self.next.take() {
+                self.app.set_profile(profile);
+            }
+        }
+        fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+            eframe::App::ui(&mut self.app, ui, frame);
+        }
+    }
+    fn in_properties(h: &Harness<'_, ProfileHost>, role: Role, label: &str) -> bool {
+        h.query_all_by_role_and_label(Role::Dialog, "Document Properties")
+            .any(|dialog| dialog.query_all_by_role_and_label(role, label).next().is_some())
+    }
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(|cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = crate::support::test_app(crate::support::host());
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        app.open_bytes(&egui::Context::default(), "doc.pdf", None, fixture(2)).unwrap();
+        ProfileHost { app, next: None }
+    });
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    h.state_mut().app.set_option(&ctx, "dialog", "security").unwrap();
+    h.run_steps(3);
+    assert!(in_properties(&h, Role::Tab, "Security") && h.query_all_by_label("Security method").next().is_some());
+    // Each frame runs one pass, so this checks the frame's own drawing, not a second pass whose logic rebuilt the dialog.
+    let passes = h.ctx.options(|o| o.max_passes);
+    h.ctx.options_mut(|o| o.max_passes = std::num::NonZeroUsize::MIN);
+    h.state_mut().next = Some(hiding(&["protect.properties"]));
+    h.run_steps(1);
+    assert!(!in_properties(&h, Role::Tab, "Security"), "drawn with the profile from before the host changed it");
+    assert!(h.query_all_by_label("Security method").next().is_none());
+    h.ctx.options_mut(|o| o.max_passes = passes);
+    h.run_steps(3);
+    assert!(in_properties(&h, Role::Tab, "Description") && !in_properties(&h, Role::Tab, "Security"), "on Description");
+}
+
+#[test]
+fn a_profile_change_keeps_what_was_typed_in_document_properties() {
+    let mut h = harness(UiProfile::default());
+    h.set_option("dialog", "properties").unwrap();
+    h.run_steps(3);
+    let ctx = h.ctx.clone();
+    h.state_mut().dialogs.set_json_field(&ctx, dialog_id("file.properties"), "title", json!("Typed before")).unwrap();
+    h.run_steps(2);
+    h.state_mut().set_profile(hiding(&["protect.properties"]));
+    h.run_steps(3);
+    assert!(!properties_tabs(&h).contains(&"Security"));
+    let dialog = h.state().dialogs.get_by_id::<HostedParamDialog>(dialog_id("file.properties")).expect("still open");
+    assert_eq!(dialog.fields().text("title"), Some("Typed before"), "the typed title stays");
+    h.get_by_label("OK").click();
+    h.run_steps(3);
+    let s = h.state();
+    assert_eq!(s.session.get(s.views[0].id).and_then(|d| d.info_value("Title")).as_deref(), Some("Typed before"), "and OK writes it");
+}

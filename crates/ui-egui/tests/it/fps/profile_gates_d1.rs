@@ -395,3 +395,97 @@ fn delete_leaves_a_locked_comment_with_the_default_profile_too() {
     h.run_steps(3);
     assert_eq!(comments(&h), 1, "a locked comment stays");
 }
+
+/// One 200×300 page with a stroked path from (40, 40) to (160, 40) to (160, 200).
+fn drawing() -> Vec<u8> {
+    let content = "40 40 m 160 40 l 160 200 l S";
+    let objs = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 300] >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>".to_string(),
+        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+    ];
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, o) in objs.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+    for o in offsets {
+        out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).as_bytes());
+    out
+}
+
+#[test]
+fn measuring_snaps_to_the_drawing_only_while_snapping_is_allowed() {
+    let _gpu = crate::gpu();
+    // The first point of a distance measured just off the path's corner (40, 40).
+    let first_point = |profile: UiProfile| {
+        let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+            support::install_runtime(&cc.egui_ctx);
+            let mut app = support::test_app(support::host());
+            let ctx = egui::Context::default();
+            app.set_option(&ctx, "language", "en").unwrap();
+            app.open_bytes(&ctx, "drawing.pdf", None, drawing()).unwrap();
+            app.set_option(&ctx, "left", "closed").unwrap();
+            app.set_option(&ctx, "panel", "none").unwrap();
+            app.set_option(&ctx, "zoom", "100").unwrap();
+            app.set_profile(profile);
+            app
+        });
+        h.run_steps(6);
+        h.set_option("quick", "measure-distance").unwrap();
+        h.run_steps(2);
+        let p = at(&h, 41.0, 41.0);
+        click(&mut h, p, egui::PointerButton::Primary);
+        h.run_steps(3);
+        let p = *h.state().views[0].session.measure.points.first().expect("a point measured");
+        ((p[0] - 40.0).powi(2) + (p[1] - 40.0).powi(2)).sqrt()
+    };
+    assert!(first_point(UiProfile::default()) < 1e-6, "snapped to the corner");
+    assert!(first_point(hiding(&["measure.snap"])) > 0.5, "where the pointer is");
+}
+
+#[test]
+fn changing_the_saved_signature_follows_the_legacy_flags() {
+    let commands = ["sign.fill.signature.change", "sign.fill.signature.remove", "sign.fill.initials.change", "sign.fill.initials.remove"];
+    let read_only = UiProfile { read_only: true, ..UiProfile::default() };
+    for id in commands {
+        assert!(UiProfile::default().allows_id(id), "{id}");
+        assert!(UiProfile { comments_only: true, ..UiProfile::default() }.allows_id(id), "{id}: Fill & Sign is a comment feature");
+        assert!(!read_only.allows_id(id), "{id} in a view-only profile");
+    }
+    // The signature pad has nothing left to offer in a view-only profile.
+    let _gpu = crate::gpu();
+    let mut h = harness(UiProfile::default(), |_, _| {});
+    h.set_option("dialog", "signature").unwrap();
+    h.run_steps(3);
+    assert!(support::dialog_open(&h));
+    h.state_mut().set_profile(read_only);
+    h.run_steps(2);
+    assert!(!support::dialog_open(&h));
+}
+
+#[test]
+fn create_custom_stamp_closes_when_custom_stamps_are_no_longer_managed() {
+    let _gpu = crate::gpu();
+    let mut png = Vec::new();
+    image::RgbImage::from_pixel(60, 20, image::Rgb([20, 120, 220])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let shown = |h: &Harness<'_, PdfCraftApp>| h.query_by_role_and_label(Role::Dialog, "Create Custom Stamp").is_some();
+    let mut kept = UiProfile::default();
+    kept.hidden.insert(parts::STAMPS_CUSTOM.to_string());
+    for (profile, open) in [(UiProfile::default(), true), (kept, false), (hiding(&["comment.stamp"]), false)] {
+        let mut h = harness(UiProfile::default(), |_, _| {});
+        let ctx = h.ctx.clone();
+        h.state_mut().start_custom_stamp(&ctx, "logo.png".into(), png.clone());
+        h.run_steps(2);
+        assert!(shown(&h));
+        h.state_mut().set_profile(profile);
+        h.run_steps(3);
+        assert_eq!(shown(&h), open);
+    }
+}
