@@ -19,6 +19,7 @@ fn acme() -> Brand {
         about_text: Some("Acme's viewer. Based on PdfCraft.".into()),
         about_url: Some("https://acme.example/pdf".into()),
         community_links: false,
+        credits: false,
         storage_key: "acme".into(),
     }
 }
@@ -73,12 +74,29 @@ fn a_custom_brand_names_the_app_and_drops_the_marks() {
     // About: name, version, text and link from the brand; no "Part of" ArtCraft, no community links.
     set_option(&mut h, "dialog", "about");
     h.run_steps(4);
-    assert!(h.query_by_label_contains("Acme PDF").is_some(), "About names the brand");
+    // Home stays in the tree behind the dialog, so the name is looked for in About's title.
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Dialog, "About Acme PDF").is_some(), "About names the brand");
     assert!(h.query_by_label("Version 9.9.9").is_some());
     assert!(h.query_by_label("Acme's viewer. Based on PdfCraft.").is_some(), "the brand's About text, kept as written");
     assert!(h.query_by_label("https://acme.example/pdf").is_some(), "the brand's link");
     assert!(h.query_by_label("Part of").is_none());
+    // Without the credits, About has no Contributors or Models tab.
+    for tab in ["Contributors", "Models"] {
+        assert!(h.query_by_label(tab).is_none(), "About shows the {tab} tab");
+    }
     no_trademarks(&h, "about");
+    // The brand's link opens as About's links do, and OK closes About.
+    h.get_by_label("https://acme.example/pdf").click();
+    let mut opened = false;
+    for _ in 0..4 {
+        h.step();
+        opened |=
+            h.output().platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::OpenUrl(o) if o.url == "https://acme.example/pdf"));
+    }
+    assert!(opened, "the brand's link opens");
+    h.get_by_label("OK").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Version 9.9.9").is_none(), "OK closes About");
 
     // Translated strings are renamed too.
     set_option(&mut h, "language", "de");

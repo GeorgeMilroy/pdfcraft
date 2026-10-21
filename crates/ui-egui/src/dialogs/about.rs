@@ -1,7 +1,22 @@
 //! Help ▸ About: the framework's hosted About dialog over the app's info and the baked credits.
 
+use std::cell::RefCell;
+
 use craft::behavior::IconId;
-use craft::ui::patterns::form_dialogs::{AboutImage, AboutInfo, AboutLink, AboutTab, HostedAbout};
+use craft::theme::{Mode, Variant};
+use craft::ui::buttons::{Button, Link};
+use craft::ui::contract::{Gap, Props as _, Show as _, ShowContainer as _, clicked};
+use craft::ui::dialog::{Dialog, DialogId, DialogResult, DialogStack, FieldRefusal, StackDialog, dialog_id};
+use craft::ui::display::{Picture, PictureSize, Shade, Text};
+use craft::ui::layout::RowAlign;
+use craft::ui::layout_components::{Row, Stack};
+use craft::ui::list::ThumbSize;
+use craft::ui::patterns::form_dialogs::{AboutImage, AboutInfo, AboutLink, AboutTab, AboutWords, HostedAbout};
+use craft::ui::runtime::env::{Env, Label};
+use craft::ui::runtime::words::CommonWords;
+use craft::ui::sections::{DialogRole, FooterButton};
+use egui::Ui;
+use serde_json::{Value, json};
 
 use crate::PdfCraftApp;
 
@@ -38,15 +53,24 @@ fn info(allows: &dyn Fn(&str) -> bool) -> AboutInfo {
 }
 
 impl PdfCraftApp {
-    /// Opens the About window on `tab` (Help ▸ About, `help.about`).
+    /// Opens the About window on `tab` (Help ▸ About, `help.about`). free-pdf-sdk: a brand without PdfCraft's project
+    /// credits ([`crate::brand::Brand::credits`] off) gets its About tab alone ([`BrandAbout`]).
     pub(crate) fn open_about(&mut self, tab: AboutTab) {
         let info = info(&|id| self.profile.allows_id(id));
-        crate::dialogs::host::open(self, HostedAbout::new(info, crate::credits_data::credits()).tab(tab));
+        if crate::brand::current().credits {
+            crate::dialogs::host::open(self, HostedAbout::new(info, crate::credits_data::credits()).tab(tab));
+        } else {
+            crate::dialogs::host::open(self, BrandAbout::new(info));
+        }
     }
 
     /// Opens the link the user activated in the About window, the way the `help.*` link commands do.
     pub(crate) fn about_pass(&mut self, _ctx: &egui::Context) {
-        let Some(url) = self.dialogs.get_mut::<HostedAbout>().and_then(HostedAbout::take_link) else {
+        let link = match self.dialogs.get_mut::<HostedAbout>() {
+            Some(about) => about.take_link(),
+            None => self.dialogs.get_mut::<BrandAbout>().and_then(BrandAbout::take_link),
+        };
+        let Some(url) = link else {
             return;
         };
         // free-pdf-sdk: a community link runs as its `help.*` command would, so the profile has its say.
@@ -54,6 +78,120 @@ impl PdfCraftApp {
             return;
         }
         self.open_url(&url);
+    }
+}
+
+/// The key of the About dialog, craft's `HostedAbout`'s and [`BrandAbout`]'s alike.
+const ABOUT_KEY: &str = "help.about";
+
+/// free-pdf-sdk: Help ▸ About for a brand that leaves out PdfCraft's project credits ([`crate::brand::Brand::credits`]
+/// off): the About tab alone, laid out as craft's centred About tab, with no tab strip. craft's `AboutDialog` always
+/// shows the Contributors and Models tabs, so a brand without the credits gets this dialog instead.
+pub(crate) struct BrandAbout {
+    id: DialogId,
+    info: AboutInfo,
+    link: Option<String>,
+}
+
+impl BrandAbout {
+    fn new(info: AboutInfo) -> Self {
+        BrandAbout { id: dialog_id(ABOUT_KEY), info, link: None }
+    }
+
+    /// The URL of the link the user activated since the last call, once. The app opens it.
+    pub(crate) fn take_link(&mut self) -> Option<String> {
+        self.link.take()
+    }
+}
+
+impl StackDialog for BrandAbout {
+    type Result = ();
+
+    fn confirm(&mut self, _: &egui::Context) -> Option<Self::Result> {
+        Some(())
+    }
+
+    /// The About tab, the one there is, as craft's About names its tabs to automation.
+    fn json_fields(&self) -> Option<Value> {
+        Some(json!({ "tab": "about" }))
+    }
+
+    fn set_json_field(&mut self, _: &egui::Context, field: &str, value: Value) -> Result<(), String> {
+        match (field, value.as_str()) {
+            ("tab", Some("about")) => Ok(()),
+            ("tab", _) => Err(FieldRefusal::Rejects(&value).message(field)),
+            _ => Err(FieldRefusal::Unknown.message(field)),
+        }
+    }
+
+    fn id(&self) -> DialogId {
+        self.id
+    }
+
+    fn key(&self) -> Option<&str> {
+        Some(ABOUT_KEY)
+    }
+
+    fn show(&mut self, ui: &mut Ui, _: &DialogStack) -> Option<DialogResult<()>> {
+        let info = &self.info;
+        let env = Env::of(ui);
+        let words = env.words::<AboutWords>();
+        let ok = env.words::<CommonWords>().ok.clone();
+        let dark = env.view().mode() == Mode::Dark;
+        let link = RefCell::new(None);
+        let title = Label::from(words.title.fill(&[("app", info.app_name.as_str())]));
+        let source = |image: &AboutImage| image.dark.filter(|_| dark).unwrap_or(image.svg);
+        // As craft's About tab (AboutLayout::Centred): the mark centred above the blurb and version, the community
+        // button and the link row centred, "Part of" with the suite's logo, the built-with line faint.
+        let shown = Dialog::new(title).close_on_enter(true).buttons([FooterButton::new(ok, DialogRole::Accept)]).show(ui, |ui, _| {
+            Stack::new().gap(Gap::Section).fill_width().show(ui, |ui, _| {
+                if let Some(mark) = &info.mark {
+                    Row::new().fill_width().align(RowAlign::Center).show(ui, |ui, _| {
+                        Picture::svg(mark.label.clone(), source(mark)).extent(PictureSize::Thumb(ThumbSize::Small)).show(ui);
+                    });
+                }
+                Stack::new().show(ui, |ui, _| {
+                    Text::new(info.blurb.clone()).show(ui);
+                    Text::new(words.version.fill(&[("version", info.version.as_str())])).show(ui);
+                });
+                if let Some(community) = &info.community {
+                    Row::new().fill_width().align(RowAlign::Center).show(ui, |ui, _| {
+                        if clicked(&Button::new(community.label.clone()).variant(Variant::PRIMARY).id_salt("community").show(ui)) {
+                            *link.borrow_mut() = Some(community.url.clone());
+                        }
+                    });
+                }
+                if !info.links.is_empty() {
+                    Row::new().fill_width().align(RowAlign::Center).show(ui, |ui, _| {
+                        for (at, item) in info.links.iter().enumerate() {
+                            // A dot sets apart two text links; a link with an icon is a button of its own.
+                            if at > 0 && item.icon.is_none() && info.links.get(at - 1).is_some_and(|previous| previous.icon.is_none()) {
+                                Text::new("·").shade(Shade::Faint).show(ui);
+                            }
+                            let activated = if let Some(icon) = &item.icon {
+                                clicked(&Button::new(item.label.clone()).icon(icon.clone()).variant(Variant::GHOST).id_salt(("link", at)).show(ui))
+                            } else {
+                                clicked(&Link::new(item.label.clone()).id_salt(("link", at)).show(ui))
+                            };
+                            if activated {
+                                *link.borrow_mut() = Some(item.url.clone());
+                            }
+                        }
+                    });
+                }
+                if let Some(logo) = &info.part_of {
+                    Row::new().fill_width().align(RowAlign::Center).show(ui, |ui, _| {
+                        Text::new(words.part_of.clone()).shade(Shade::Muted).show(ui);
+                        Picture::svg(logo.label.clone(), source(logo)).show(ui);
+                    });
+                }
+                Text::new(info.built_with.clone()).shade(Shade::Faint).show(ui);
+            });
+        });
+        if let Some(url) = link.into_inner() {
+            self.link = Some(url);
+        }
+        shown.output.closed.map(|_| DialogResult::Ok(()))
     }
 }
 
