@@ -483,6 +483,8 @@ impl PdfCraftApp {
             .filter(|(p, ix)| doc.info.annotations.iter().any(|a| a.page == *p && a.index == *ix && !a.is_reply() && only(a)))
             .filter(|(p, ix)| doc.comment_props(*p, *ix).is_some_and(|c| c.restylable && !c.locked && takes(&c)))
             .map(|(page, index)| edit(page, index))
+            // Only the comments whose kind the profile allows restyle.
+            .filter(|edit| self.profile.allows_edit_in(edit, &|p, i| self.annotation_feature(id, p, i)))
             .collect();
         match edits.len() {
             0 => {}

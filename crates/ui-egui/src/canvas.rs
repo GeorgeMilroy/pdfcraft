@@ -57,13 +57,13 @@ pub(super) mod zoom_snap;
 pub(crate) use area::signature_badges;
 pub(crate) use area::signature_states_changed;
 use area::{run_button, set_layers};
-use bars::{Notice, notices, page_size_hint};
+use bars::{Notice, NoticeOffers, notices, page_size_hint};
 pub(crate) use cache::{BASE_SIDE, TILE_THRESHOLD, texture_image};
 pub use craft::pages::{Fit, PageDisplay, PageSpacing, ViewDefaults, display_token, parse_display_token};
 use find::find_bar;
 pub use find::{Find, Revealed};
 use organize::organize_grid;
-use page_menu::{FieldMenu, PageMenuAction};
+use page_menu::{FieldMenu, PageMenuAction, PageMenuOffers};
 use page_overlays::{LinkEvent, LinkMode, PageLinks, PageOverlays, overlay_parts};
 use page_parts::{Owner, PagePart, PageParts, PagePress};
 use page_tools::{PageToolCx, page_tool};
@@ -1044,8 +1044,14 @@ fn follow_link_action(app: &mut PdfCraftApp, ctx: &egui::Context, index: usize, 
                 view.go_to_dest(p, dest, &doc.info);
             }
         }
-        LinkTarget::Uri(u) => app.request_document_url(&u, crate::LinkOrigin::Link),
+        LinkTarget::Uri(u) => area::follow_url(app, &u, crate::LinkOrigin::Link),
         LinkTarget::SetLayers { changes, preserve_rb } => set_layers(app, index, &changes, preserve_rb),
+        // Another file, local or attached, opens in a tab of its own: not without tabs and File ▸ Open.
+        LinkTarget::RemoteGoTo { .. } | LinkTarget::EmbeddedGoTo { .. }
+            if !app.profile.allows_feature(crate::features::Feature::App) || !app.profile.allows_id("file.open") =>
+        {
+            app.notify(tl!("Not allowed"));
+        }
         // The first other PDF a click names, local or attached, is the one opened.
         LinkTarget::RemoteGoTo { file, destination, .. } => {
             if link_open.is_none() {
@@ -1203,6 +1209,12 @@ struct PageBodyCx<'a> {
     /// Select All of the document applies ([`DocView::all_text_active`]): every placed page's text is painted selected.
     all_text: bool,
     table_preview: Option<&'a crate::field_table_ui::Preview>,
+    /// free-pdf-sdk: the fields the profile lets the pointer use; the others are inert.
+    field_offers: crate::forms_ui::FieldOffers,
+    /// free-pdf-sdk: the profile allows copying (`edit.copy`), which picking a picture is for.
+    copy_offered: bool,
+    /// free-pdf-sdk: the text selection bar's actions the profile allows.
+    selection_offers: selection::SelectionOffers,
 }
 
 /// Select All of the document's marks: the lines of every placed page's text read so far, in page points.
@@ -1327,12 +1339,13 @@ fn page_parts_of(ui: &mut egui::Ui, body: &PageBody<'_>, session: &mut PageSessi
     if cx.tool == QuickTool::Select && !cx.preparing {
         let can_fill = cx.doc.allows_form_filling();
         for placed in body.pages {
-            parts.extend(crate::forms_ui::field_parts(session, cx.info, cx.doc, placed.page, can_fill, badge_tips, geo));
+            parts.extend(crate::forms_ui::field_parts(session, cx.info, cx.doc, placed.page, can_fill, cx.field_offers, badge_tips, geo));
         }
     }
     // The sign tabs of each page, after the fields: a tab is painted over its field.
     // PLAN: `can_fill` is `can_modify` (pdf-canvas-w15 does not say which right a click that signs needs).
-    let shown = cx.tool == QuickTool::Select && !cx.preparing;
+    // free-pdf-sdk: no sign tabs when the profile refuses signing.
+    let shown = cx.tool == QuickTool::Select && !cx.preparing && cx.field_offers.sign;
     for placed in body.pages {
         let size = cx.sizes.get(placed.page).copied().unwrap_or_default();
         let xf = PageXform::of(placed, cx.rotation, size);
@@ -1582,6 +1595,12 @@ fn page_before(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallb
 
     // 2-3. Every part on the pages, in one control: hit priority ranks parts inside one control only.
     let parts = page_parts_of(ui, body, session, cx);
+    // free-pdf-sdk: a field the profile refuses doesn't keep the focus (a script or Tab may have moved it there).
+    if let Some(Owner::Field { field, .. }) = crate::forms_ui::focus_owner(&session.forms, cx.form)
+        && cx.form.get(field).is_some_and(|f| !cx.field_offers.offers(f))
+    {
+        session.forms.focus = None;
+    }
     let focus = crate::forms_ui::focus_owner(&session.forms, cx.form);
     // A focused field whose page has scrolled out of view lets go, unless Tab is scrolling to it;
     // what was typed is committed, as clicking elsewhere would, never discarded. The edit has its own slot
@@ -1916,6 +1935,11 @@ fn page_body(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallbac
         };
         marks.show_at(ui, body.rect);
     }
+    // free-pdf-sdk: a picked picture is for copying: nothing is picked when the profile refuses it.
+    if !cx.copy_offered {
+        session.pending_pick = None;
+        session.picked_image = None;
+    }
     image_pick::drop_stale(cx.doc, session);
     // Until release the press may become a text drag. Picking the scan underneath now would erase
     // the text selection's anchor before the first drag event can extend it.
@@ -1956,8 +1980,17 @@ fn page_body(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallbac
             crate::zoom_snap::area_bar(ui, body, body.pages, session.area_pick, cx.rotation, |page| sizes.get(page).copied().unwrap_or_default());
     }
     if cx.unobstructed && matches!(cx.tool, QuickTool::Select | QuickTool::ColumnSelect) {
-        out.copy_selected =
-            selection::selection_bar(ui, body, session, cx.info, cx.rotation, cx.prefs, cx.allowed && !cx.comments_hidden, cx.can_copy);
+        out.copy_selected = selection::selection_bar(
+            ui,
+            body,
+            session,
+            cx.info,
+            cx.rotation,
+            cx.prefs,
+            cx.allowed && !cx.comments_hidden,
+            cx.can_copy,
+            cx.selection_offers,
+        );
     }
     if cx.unobstructed
         && let Some(page) = cx.info.pages.get(cx.current)
@@ -2006,6 +2039,13 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
     {
         f.in_panel = false;
     }
+    // free-pdf-sdk: a profile without Find closes the find bar (the Search panel is gated as a panel).
+    if !app.profile.allows_id("edit.find")
+        && let Some(view) = app.views.get_mut(index)
+        && view.find.as_ref().is_some_and(|f| !f.in_panel)
+    {
+        view.find = None;
+    }
     if close_requested_tab(ui.ctx(), app, index) {
         return None;
     }
@@ -2020,6 +2060,8 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
         && app.placed_signatures.contains(&doc_id)
         && doc.info.annotations.iter().any(|a| a.fill_sign)
         && !doc.is_signed();
+    // free-pdf-sdk: the notice bars leave out the buttons the profile refuses.
+    let offers = NoticeOffers::of(&app.profile);
     let view = &mut app.views[index];
     // Opened without the owner password and something is restricted. The notice says so unless
     // the user turned it off (#4035): the restrictions themselves, and Document Properties ▸
@@ -2034,6 +2076,7 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
         doc,
         bars::NoticeFlags { show_form_field_reminder: app.show_form_field_reminder, secured, repaired, lock_offer },
         crate::sign_ui::banner(&doc.signatures),
+        offers,
         ui,
     );
     // The notice bars' height keeps the floating toolbar below them (the dock's top inset, next pass).
@@ -2053,7 +2096,12 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
     let unobstructed = !app.modal_open() && !app.palette_open;
     if app.views[index].organize {
         let invert_middle = app.navigation_options().invert_middle;
-        organize_grid(&mut app.views[index], doc, &mut organize::GridCx { ui, session: &app.session, zoom: &mut app.organize_zoom, invert_middle });
+        let offers = organize::GridOffers::of(&app.profile);
+        organize_grid(
+            &mut app.views[index],
+            doc,
+            &mut organize::GridCx { ui, session: &app.session, zoom: &mut app.organize_zoom, invert_middle, offers },
+        );
         return None;
     }
     // The room under the notice bars, inside the rect the caller gave.
@@ -2183,6 +2231,7 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
         },
         by_line: &by_line,
         custom_stamp,
+        column_offered: app.profile.allows_id("edit.column_select"),
     };
     let cx = PageBodyCx {
         doc,
@@ -2218,6 +2267,9 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
         find_marks: &find_marks,
         all_text,
         table_preview: table_preview.as_ref(),
+        field_offers: crate::forms_ui::FieldOffers::of(&app.profile),
+        copy_offered: app.profile.allows_id("edit.copy"),
+        selection_offers: selection::SelectionOffers::of(&app.profile),
     };
     let source = DocPages::new(&app.session, doc_id).rotated(state.rotation).revisions(revisions).reports(reports);
     // A modal over the pages blocks the canvas's keys and presses in the framework, so the view needs no gate here.
@@ -2414,6 +2466,7 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
                 can_paste_comments: app.comment_clipboard.is_some(),
                 jobs: app.host.jobs_shared(),
                 wake: &app.wake,
+                offers: page_menu::MenuOffers::of(&app.profile),
             },
         )
     };
@@ -2639,7 +2692,9 @@ fn apply_frame_requests(app: &mut PdfCraftApp, ctx: &egui::Context, index: usize
         }
         None => {}
     }
-    match page_action {
+    // What the profile refuses does nothing, though the menu doesn't offer it.
+    let page_menu = PageMenuOffers::of(&app.profile);
+    match page_action.filter(|a| page_menu.offers(a)) {
         Some(PageMenuAction::Copy) => {
             if let Some(sel) = app.views[index].session.image_selection.clone() {
                 app.copy_page_image(sel.page, sel.index);
@@ -2717,7 +2772,10 @@ fn apply_frame_requests(app: &mut PdfCraftApp, ctx: &egui::Context, index: usize
         }
         None => {}
     }
-    if let Some(initials) = open_signature {
+    // free-pdf-sdk: the pad opens from the page only while the profile shows its Fill & Sign tool.
+    if let Some(initials) =
+        open_signature.filter(|initials| app.profile.allows_id(if *initials { "sign.fill.initials" } else { "sign.fill.signature" }))
+    {
         // PLAN: assumed `dialogs::signature::open(app, initials, editing: bool)` (pdf-hub-w3 gives
         // `signature::open(self, initials, editing)`, forms AP-4).
         crate::dialogs::signature::open(app, initials, false);
