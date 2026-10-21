@@ -328,14 +328,17 @@ fn toggle_edit(f: &FormField, wi: usize) -> Option<Edit> {
 pub(crate) struct FieldOffers {
     /// Filling in fields (the formFill feature).
     pub fill: bool,
-    /// Signing an empty signature field (the digitalSignatures feature).
+    /// Signing an empty signature field: approval signing (the digitalSignatures feature and `sign.digital`).
     pub sign: bool,
 }
 
 impl FieldOffers {
     pub(crate) fn of(profile: &crate::profile::UiProfile) -> Self {
         use crate::features::Feature;
-        Self { fill: profile.allows_feature(Feature::FormFill), sign: profile.allows_feature(Feature::DigitalSignatures) }
+        Self {
+            fill: profile.allows_feature(Feature::FormFill),
+            sign: profile.allows_feature(Feature::DigitalSignatures) && profile.allows_id("sign.digital"),
+        }
     }
 
     /// Whether the profile offers `f` to the pointer. Push buttons stay: each of their actions is gated where it runs.
@@ -1001,6 +1004,15 @@ mod tests {
     use super::*;
     use egui::pos2;
     use std::cell::Cell;
+
+    #[test]
+    fn an_empty_signature_field_offers_approval_signing_only() {
+        use crate::profile::UiProfile;
+        let hiding = |id: &str| UiProfile { hidden: [id.to_owned()].into_iter().collect(), ..UiProfile::default() };
+        assert_eq!(FieldOffers::of(&UiProfile::default()), FieldOffers { fill: true, sign: true });
+        assert_eq!(FieldOffers::of(&hiding("sign.digital")), FieldOffers { fill: true, sign: false });
+        assert_eq!(FieldOffers::of(&hiding("sign.certify")), FieldOffers { fill: true, sign: true }, "certifying is another command");
+    }
 
     /// A draft as the editor opens it on a field holding `value`.
     fn draft(value: &[&str]) -> Focus {

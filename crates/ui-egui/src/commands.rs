@@ -1000,6 +1000,8 @@ impl PdfCraftApp {
             "a11y.alt_text" => crate::a11y_ui::open_alt_text(self, ctx),
             "a11y.autotag_fields" => self.autotag_form_fields(ctx),
             "a11y.tags" => self.choose_right_panel(Some(RightPanel::Tags)),
+            // free-pdf-sdk: Reading options live on Document Properties ▸ Advanced, a file.properties tab: the profile
+            // hides the command without it (profile.rs) and open_properties refuses the tab.
             "a11y.reading_options" => self.open_properties(ctx, PropsTab::Advanced),
             "redact.mark" => {
                 self.quick_tool = crate::QuickTool::Redact;

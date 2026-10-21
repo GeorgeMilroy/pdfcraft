@@ -680,7 +680,8 @@ impl PdfCraftApp {
             PanelAction::Fix(rule) => {
                 let Some((_, id)) = self.active_ids() else { return };
                 match rule {
-                    // The language is chosen in Document Properties ▸ Advanced.
+                    // The language is chosen in Document Properties ▸ Advanced. free-pdf-sdk: a file.properties tab, so
+                    // without that command open_properties says "Not allowed".
                     Rule::PrimaryLanguage => self.open_properties(ctx, PropsTab::Advanced),
                     _ => {
                         let edit = self.session.get(id).map(|d| d.accessibility_fix(rule, None));
@@ -690,8 +691,8 @@ impl PdfCraftApp {
                                     return;
                                 }
                                 self.run_accessibility_check();
-                                // The title can then be edited.
-                                if rule == Rule::Title {
+                                // The title can then be edited. free-pdf-sdk: where the profile shows its tab.
+                                if rule == Rule::Title && self.profile.allows_id(PropsTab::Description.command()) {
                                     self.open_properties(ctx, PropsTab::Description);
                                 }
                             }
