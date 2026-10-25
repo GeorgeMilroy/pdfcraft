@@ -295,3 +295,112 @@ fn all_tools_lists_every_group_the_profile_keeps_without_view_more() {
     }
     assert!(h.query_by_label("View more").is_none(), "nothing left to show");
 }
+
+#[test]
+fn the_expanded_all_tools_view_leaves_out_hidden_groups() {
+    let export = pdfcraft_engine::catalog::group("export").expect("the Export group").label;
+    let comment = pdfcraft_engine::catalog::group("comment").expect("the Comment group").label;
+    for (hidden, shown) in [(false, true), (true, false)] {
+        let mut profile = UiProfile::default();
+        if hidden {
+            profile.hidden.insert("group:export".into());
+        }
+        let mut h = harness(profile);
+        h.set_option("tools", "full").unwrap();
+        h.run_steps(4);
+        assert!(h.state().all_tools_full, "the expanded view is open");
+        assert_eq!(h.query_all_by_label(export).next().is_some(), shown, "{export} with group:export hidden: {hidden}");
+        assert!(h.query_all_by_label(comment).next().is_some(), "other tool groups listed");
+    }
+}
+
+#[test]
+fn the_comments_panel_menu_offers_flatten_only_when_allowed() {
+    for (hidden, offered) in [(false, true), (true, false)] {
+        let mut profile = UiProfile::default();
+        if hidden {
+            profile.hidden.insert("comment.flatten".into());
+        }
+        let mut h = harness(profile);
+        assert!(apply(&mut h, rectangle()));
+        h.state_mut().choose_right_panel(Some(pdfcraft_ui_egui::RightPanel::Comments));
+        h.run_steps(4);
+        h.get_by_label("More options").click();
+        h.run_steps(4);
+        assert_eq!(h.query_by_label("Flatten comments").is_some(), offered, "comment.flatten hidden: {hidden}");
+    }
+}
+
+#[test]
+fn the_arrow_keys_move_a_selected_comment_only_where_its_feature_is_on() {
+    use pdfcraft_ui_egui::features::{Feature, FeatureSet};
+    let mut no_shapes = FeatureSet::all();
+    no_shapes.remove(Feature::Shapes);
+    for (features, moves) in [(None, true), (Some(no_shapes), false)] {
+        let mut h = harness(UiProfile::default());
+        assert!(apply(&mut h, rectangle()));
+        h.state_mut().set_profile(UiProfile { features, ..Default::default() });
+        h.run_steps(2);
+        let annotation = |h: &Harness<'_, PdfCraftApp>| {
+            let (_, id) = h.state().active_ids().unwrap();
+            let a = &h.state().session.get(id).unwrap().info.annotations[0];
+            (a.index, a.rect)
+        };
+        let (index, before) = annotation(&h);
+        h.state_mut().views[0].session.comments.select_only((0, index));
+        h.run_steps(2);
+        h.key_press(egui::Key::ArrowDown);
+        h.run_steps(4);
+        assert_eq!(annotation(&h).1 != before, moves, "Shapes on: {moves}");
+        // Refused, the keys stay with the page: no "Not allowed" for a move nobody can make.
+        assert_ne!(crate::support::shown_notice(&h).as_deref(), Some("Not allowed"), "Shapes on: {moves}");
+    }
+}
+
+#[test]
+fn the_check_for_updates_at_start_follows_the_command() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    for (hidden, asks) in [(false, true), (true, false)] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&calls);
+        let mut profile = UiProfile::default();
+        if hidden {
+            profile.hidden.insert("help.check_updates".into());
+        }
+        let mut h = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |cc| {
+            crate::support::install_runtime(&cc.egui_ctx);
+            let source: craft::update::updater::CheckSource = Arc::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Ok(None)
+            });
+            let host = Arc::new(craft::host::Host::builder(crate::control::info()).build());
+            let mut app = PdfCraftApp::with_host(host, crate::control::services_asking(Some(source)));
+            app.set_option(&egui::Context::default(), "language", "en").unwrap();
+            app.set_startup_update_check(true);
+            app.set_profile(profile);
+            app
+        });
+        // The check runs on a thread of its own: give it time to be asked.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(if asks { 30 } else { 1 });
+        while calls.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < deadline {
+            h.run_steps(2);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(calls.load(Ordering::SeqCst) > 0, asks, "help.check_updates hidden: {hidden}");
+    }
+}
+
+#[test]
+fn the_title_bar_preferences_button_follows_app_preferences() {
+    for (hidden, shown) in [(false, true), (true, false)] {
+        let mut profile = UiProfile::default();
+        if hidden {
+            profile.hidden.insert("app.preferences".into());
+        }
+        let h = harness(profile);
+        let button =
+            h.query_all_by(|n| n.role() == egui::accesskit::Role::Button && n.label().is_some_and(|l| l.starts_with("Preferences"))).next().is_some();
+        assert_eq!(button, shown, "app.preferences hidden: {hidden}");
+    }
+}
