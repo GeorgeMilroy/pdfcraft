@@ -10,12 +10,13 @@ use craft::ui::style::DataColor;
 
 /// The Pages panel's tools menu rows: insert a blank page or pages from a file, rotate, extract and delete. Each
 /// runs its command on the selected pages (the current page when none is), so it does what Pages ▸ … does.
-/// free-pdf-sdk: only the rows the profile allows, and no menu when it allows none of them.
+/// free-pdf-sdk: only the rows the profile offers, each by its own command and feature (Extract is the export feature's,
+/// the rest page organization's), and no menu when it offers none of them.
 pub(super) fn tools_menu(app: &PdfCraftApp) -> Vec<PanelRow> {
     // The commands are enabled by the catalog's own gate (`doc.allows_assembly()`, no dialog).
     ["page.insert_blank", "page.insert", "page.rotate_ccw", "page.rotate", "page.extract", "page.delete"]
         .into_iter()
-        .filter(|id| app.profile.allows_id(id))
+        .filter(|id| super::offers(&app.profile, id))
         .map(|id| PanelRow::Command(CommandRef::new(id)))
         .collect()
 }
@@ -161,4 +162,45 @@ fn delete_pages(view: &mut crate::DocView, n: usize, generation: u64) {
         return;
     }
     view.pending_action = Some(crate::canvas::ViewAction::ConfirmDeletePages { pages, generation });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::features::{Feature, FeatureSet};
+    use crate::profile::UiProfile;
+
+    fn ids(app: &PdfCraftApp) -> Vec<String> {
+        tools_menu(app)
+            .into_iter()
+            .filter_map(|row| match row {
+                PanelRow::Command(command) => Some(command.id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn without(feature: Feature) -> UiProfile {
+        let mut features = FeatureSet::all();
+        features.remove(feature);
+        UiProfile { features: Some(features), ..UiProfile::default() }
+    }
+
+    #[test]
+    fn the_page_tools_rows_follow_their_commands_and_features() {
+        let mut app = PdfCraftApp::for_unit_tests();
+        assert_eq!(ids(&app).len(), 6, "every tool by default");
+        app.profile.hidden.insert("page.rotate".into());
+        assert!(!ids(&app).iter().any(|id| id == "page.rotate"), "a hidden command");
+        // Extract is the export feature's: without page organization it stays alone.
+        app.profile = without(Feature::Pages);
+        assert_eq!(ids(&app), ["page.extract"]);
+        app.profile = without(Feature::Export);
+        assert!(!ids(&app).iter().any(|id| id == "page.extract"));
+        app.profile = without(Feature::Bookmarks);
+        assert_eq!(ids(&app).len(), 6, "bookmarks have nothing to do with it");
+        // No rows, no menu.
+        app.profile = UiProfile { comments_only: true, ..UiProfile::default() };
+        assert!(ids(&app).is_empty());
+    }
 }

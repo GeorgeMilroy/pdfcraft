@@ -19,6 +19,7 @@ use pdfcraft_engine::catalog::{self, Availability, TOOL_CATEGORIES, ToolGroup};
 
 use super::tools::Rows;
 use crate::PdfCraftApp;
+use crate::profile::UiProfile;
 
 /// Item names a tile lists when the search found the tool by them.
 const MATCHES_SHOWN: usize = 2;
@@ -26,18 +27,26 @@ const MATCHES_SHOWN: usize = 2;
 /// Whether `group` matches the query `matcher` holds, in English or the UI language. `None` is no
 /// match; otherwise the items that matched, empty when the tool's own name did (or the query is
 /// empty). An entry with a menu (Watermark: Add, Update, Remove) also matches by its commands'
-/// names, so "remove watermark" finds it.
-fn matches(matcher: &Matcher, group: &ToolGroup) -> Option<Vec<&'static str>> {
+/// names, so "remove watermark" finds it. free-pdf-sdk: only the entries `profile` shows count, and
+/// only the commands it offers, as in the All tools panel ([`crate::panels::item_shown`]).
+fn matches(matcher: &Matcher, group: &ToolGroup, profile: &UiProfile) -> Option<Vec<&'static str>> {
     let hit = |label: &str| matcher.score(label).is_some() || matcher.score(tl!(label)).is_some();
     if hit(group.label) {
         return Some(Vec::new());
     }
     let action_hit = |id: &&str| {
-        pdfcraft_engine::commands::command(id)
-            .is_some_and(|spec| matcher.score(spec.label).is_some() || matcher.score(&crate::i18n::menu_label(spec.id, spec.label)).is_some())
+        crate::panels::offers(profile, id)
+            && pdfcraft_engine::commands::command(id)
+                .is_some_and(|spec| matcher.score(spec.label).is_some() || matcher.score(&crate::i18n::menu_label(spec.id, spec.label)).is_some())
     };
-    let items: Vec<_> =
-        group.sections.iter().flat_map(|s| s.items.iter()).filter(|i| hit(i.label) || i.actions.iter().any(action_hit)).map(|i| i.label).collect();
+    let items: Vec<_> = group
+        .sections
+        .iter()
+        .flat_map(|s| s.items.iter())
+        .filter(|i| crate::panels::item_shown(profile, i))
+        .filter(|i| hit(i.label) || i.actions.iter().any(action_hit))
+        .map(|i| i.label)
+        .collect();
     (!items.is_empty()).then_some(items)
 }
 
@@ -98,7 +107,15 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             let mut spans = Vec::new();
             for category in TOOL_CATEGORIES {
                 let start = shown.len();
-                shown.extend(category.groups.iter().filter_map(|id| catalog::group(id)).filter_map(|g| matches(&matcher, g).map(|m| (g, m))));
+                // free-pdf-sdk: only the tools the profile shows, as in the All tools panel.
+                shown.extend(
+                    category
+                        .groups
+                        .iter()
+                        .filter_map(|id| catalog::group(id))
+                        .filter(|g| crate::panels::group_shown(&app.profile, g))
+                        .filter_map(|g| matches(&matcher, g, &app.profile).map(|m| (g, m))),
+                );
                 if shown.len() > start {
                     spans.push((start, shown.len() - start, tl!(category.label).to_owned()));
                 }
@@ -149,8 +166,26 @@ mod tests {
         catalog::group(id).expect("catalogue group")
     }
 
+    fn find_with(query: &str, group: &ToolGroup, profile: &UiProfile) -> Option<Vec<&'static str>> {
+        matches(&Matcher::new(&Folder::new(crate::i18n::current().code()), query), group, profile)
+    }
+
     fn find(query: &str, group: &ToolGroup) -> Option<Vec<&'static str>> {
-        matches(&Matcher::new(&Folder::new(crate::i18n::current().code()), query), group)
+        find_with(query, group, &UiProfile::default())
+    }
+
+    #[test]
+    fn search_leaves_out_what_the_profile_hides() {
+        let mut profile = UiProfile::default();
+        profile.hidden.insert("edit.watermark.remove".into());
+        assert_eq!(find_with("remove watermark", group("edit"), &profile), None, "a hidden command is not found");
+        assert!(find_with("update watermark", group("edit"), &profile).is_some(), "the entry's other commands still are");
+        // An entry whose every command is hidden is not found by its own name either.
+        for id in ["edit.watermark", "edit.watermark.update"] {
+            profile.hidden.insert(id.into());
+        }
+        let found = find_with("watermark", group("edit"), &profile);
+        assert!(found.as_ref().is_none_or(|items| !items.contains(&"Watermark")), "{found:?}");
     }
 
     #[test]
