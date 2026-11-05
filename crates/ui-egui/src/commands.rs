@@ -266,7 +266,10 @@ impl PdfCraftApp {
             "view.rail.top" | "view.rail.in_rail" => self.move_rail_controls(ctx, active, id == "view.rail.top"),
             "home.unpin_tool" => {
                 // PLAN: assumed params `{ "tool": <group id> }` and `PdfCraftApp::unpin_tool(&mut self, &str)` (pdf-chrome-w9).
-                if let Some(tool) = fired.command.params.get("tool").and_then(|t| t.as_str()) {
+                // free-pdf-sdk: unpinning is a preference, as pinning is.
+                if self.profile.allows_id("app.preferences")
+                    && let Some(tool) = fired.command.params.get("tool").and_then(|t| t.as_str())
+                {
                     let tool = tool.to_string();
                     self.unpin_tool(&tool);
                 }

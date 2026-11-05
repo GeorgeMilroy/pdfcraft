@@ -98,7 +98,12 @@ fn a_custom_brand_names_the_app_and_drops_the_marks() {
     h.run_steps(3);
     assert!(h.query_by_label("Version 9.9.9").is_none(), "OK closes About");
 
-    // Translated strings are renamed too.
+    // Translated strings are renamed too: in a build that embeds the craft-i18n catalogs (a build without them is
+    // English only, as upstream's own catalog tests skip).
+    if !pdfcraft_ui_egui::i18n::catalogs_embedded() {
+        eprintln!("skipping the German half: built without craft-i18n (set CRAFT_I18N_DIR to a craft-i18n checkout)");
+        return;
+    }
     set_option(&mut h, "language", "de");
     set_option(&mut h, "dialog", "none");
     h.run_steps(4);
