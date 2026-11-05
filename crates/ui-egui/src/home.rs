@@ -228,7 +228,8 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                     if pinned_tools.is_empty() {
                         let _ = Notice::new(Tone::Neutral, tl!("Pin your favorite tools here for quick access.").to_string()).show(ui);
                     } else {
-                        tool_grid(ui, tl!("Pinned Tools"), &pinned_tools, true, &asked);
+                        // free-pdf-sdk: unpinning is a preference too.
+                        tool_grid(ui, tl!("Pinned Tools"), &pinned_tools, pin_tools, &asked);
                     }
                 });
         })

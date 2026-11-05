@@ -523,6 +523,15 @@ mod review_tests {
     }
 
     #[test]
+    fn a_profile_without_image_editing_pastes_no_picture() {
+        let (mut app, _) = app_with_clipboard();
+        assert_eq!(paste(&mut app, vec![green()]), 1, "the default profile pastes");
+        let (mut app, _) = app_with_clipboard();
+        app.set_profile(crate::profile::UiProfile { hidden: ["edit.image".to_string()].into_iter().collect(), ..Default::default() });
+        assert_eq!(paste(&mut app, vec![green()]), 0, "no picture where the profile refuses image editing");
+    }
+
+    #[test]
     fn delivered_image_is_authoritative_and_not_duplicated_by_keys() {
         let (mut app, _) = app_with_clipboard();
         assert_eq!(paste(&mut app, vec![egui::Event::Paste("newer OS contents".into()), green()]), 1);

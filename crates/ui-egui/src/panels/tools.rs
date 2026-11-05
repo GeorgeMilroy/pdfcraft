@@ -84,22 +84,30 @@ pub fn left_panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     }
 }
 
-/// One tool-group row: its icon, label, badge and the pin part.
-fn tool_row(g: &'static ToolGroup, pinned: bool) -> ListRow<'static> {
+/// One tool-group row: its icon, label, badge and the pin part, when `pin` (whether the group is pinned) is given.
+fn tool_row(g: &'static ToolGroup, pin: Option<bool>) -> ListRow<'static> {
     let mut row = ListRow::new(tl!(g.label).to_owned()).icon(IconSpec::svg(IconId::new(g.icon)));
     row = row.hue(data_hue(g), HueTarget::Icon);
     if let Some(b) = g.badge {
         row = row.trailing_named(tl!(b).to_owned(), tl!(b).to_owned());
     }
-    let pin_name = if pinned { tl!("Unpin from Home") } else { tl!("Pin to Home") }.to_owned();
-    let face = TrailingFace::Icon(IconSpec::svg(IconId::new("pin")));
-    row = if pinned { row.trailing_part(PIN, face, pin_name) } else { row.trailing_part_revealed(PIN, face, pin_name) };
+    // free-pdf-sdk: no pin where the profile doesn't offer pinning (`pinnable`).
+    if let Some(pinned) = pin {
+        let pin_name = if pinned { tl!("Unpin from Home") } else { tl!("Pin to Home") }.to_owned();
+        let face = TrailingFace::Icon(IconSpec::svg(IconId::new("pin")));
+        row = if pinned { row.trailing_part(PIN, face, pin_name) } else { row.trailing_part_revealed(PIN, face, pin_name) };
+    }
     let tip = match g.availability {
         Availability::Ready => tl!("Available").to_string(),
         Availability::Planned(m) => format!("{} {m} — {}", tl!("Planned for milestone"), tl!("open to see what it will include")),
         Availability::Provider => tl!("Optional: needs an AI provider you configure").into(),
     };
     row.tooltip(tip)
+}
+
+/// free-pdf-sdk: whether the rows offer pinning to Home: a preference, and only where Home shows.
+fn pinnable(app: &PdfCraftApp) -> bool {
+    app.profile.allows_id("app.preferences") && app.profile.shows_part(crate::profile::parts::HOME)
 }
 
 /// The groups the All tools list shows: the first few until View more shows them all. A group the profile hides is
@@ -125,7 +133,7 @@ pub(super) fn all_tools_width(ui: &egui::Ui, app: &PdfCraftApp) -> f32 {
     {
         return width;
     }
-    let rows = groups.into_iter().map(|group| tool_row(group, true).measure_in(ui, craft::behavior::Proposal::Ideal).x);
+    let rows = groups.into_iter().map(|group| tool_row(group, Some(true)).measure_in(ui, craft::behavior::Proposal::Ideal).x);
     let width = (rows.fold(0.0, f32::max) + 2.0 * env.tokens.space.pad.regular).ceil();
     ui.data_mut(|data| data.insert_temp(cache, (std::sync::Arc::clone(&env.tokens), width)));
     width
@@ -140,14 +148,15 @@ fn all_tools(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
 
 fn all_tools_body(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let shown = visible_tools(app);
-    let pins: Vec<bool> = shown.iter().map(|g| app.is_tool_pinned(g.id)).collect();
+    let pinnable = pinnable(app);
+    let pins: Vec<Option<bool>> = shown.iter().map(|g| pinnable.then(|| app.is_tool_pinned(g.id))).collect();
     let out = List::<usize>::new(tl!("All tools").to_owned())
         .natural_height(true)
         .select(SelectMode::Single)
         .activate(ActivateOn::Click)
         .selection(Bind::given(Selection::default()))
         .show_items(ui, &Rows(shown.len()), &mut |at, _| match (shown.get(*at), pins.get(*at)) {
-            (Some(g), Some(pinned)) => tool_row(*g, *pinned),
+            (Some(g), Some(pin)) => tool_row(g, *pin),
             _ => ListRow::spacer(),
         });
     for event in out.events {
@@ -157,7 +166,7 @@ fn all_tools_body(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                     app.select_tool(ui.ctx(), g.id);
                 }
             }
-            CollectionEvent::Item(at, RowEvent::Trailing { part, .. }) if part == PIN => {
+            CollectionEvent::Item(at, RowEvent::Trailing { part, .. }) if part == PIN && pinnable => {
                 if let Some(g) = shown.get(at) {
                     app.toggle_pin_tool(g.id);
                 }

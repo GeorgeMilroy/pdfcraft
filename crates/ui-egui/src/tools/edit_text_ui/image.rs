@@ -919,6 +919,12 @@ mod screen_orientation_tests {
         set.remove(Feature::Copy);
         let offers = PictureOffers::of(&crate::profile::UiProfile { features: Some(set), ..Default::default() });
         assert!(!offers.copy && offers.redact, "{offers:?}");
+        // The sticky note and Draw freehand follow their own commands.
+        let hidden = |id: &str| crate::profile::UiProfile { hidden: [id.to_string()].into_iter().collect(), ..Default::default() };
+        let offers = PictureOffers::of(&hidden("comment.note"));
+        assert!(!offers.note && offers.draw, "{offers:?}");
+        let offers = PictureOffers::of(&hidden("comment.ink"));
+        assert!(offers.note && !offers.draw, "{offers:?}");
     }
 
     #[test]

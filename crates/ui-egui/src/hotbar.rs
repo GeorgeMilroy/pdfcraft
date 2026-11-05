@@ -208,6 +208,13 @@ pub(crate) fn panel_spec(title: &str, cells: usize) -> PanelSpec {
         .command(CommandRef::with_params("view.panel", serde_json::json!({ "panel": "toolbar" })))
 }
 
+/// free-pdf-sdk: whether the user may change the toolbar's tools, a preference (`app.preferences`): without it the
+/// rail draws no Edit Toolbar button and the drawer that edits the toolbar stays closed. Moving the toolbar is the
+/// dock's, which a locked layout keeps ([`crate::profile::UiProfile::lock_layout`]).
+fn customizable(app: &PdfCraftApp) -> bool {
+    app.profile.allows_id("app.preferences")
+}
+
 /// The number of cells the toolbar's rail shows.
 pub(crate) fn rail_cells(app: &PdfCraftApp) -> usize {
     slots(app).len()
@@ -238,10 +245,11 @@ pub(crate) fn measure_rail(app: &mut PdfCraftApp, ui: &egui::Ui, width: f32) -> 
     app.hotbar.normalize();
     let model = take_rail_model(app);
     let current = current_tool(app);
-    let mut rail = ToolRail::new(tl!("Toolbar").to_string(), &model.0, &current, &model.1)
-        .edit_toolbar(tl!("Edit toolbar").to_string())
-        .edit_icon(IconId::new("settings"));
-    if app.hotbar.drawer_open {
+    let mut rail = ToolRail::new(tl!("Toolbar").to_string(), &model.0, &current, &model.1).edit_icon(IconId::new("settings"));
+    if customizable(app) {
+        rail = rail.edit_toolbar(tl!("Edit toolbar").to_string());
+    }
+    if app.hotbar.drawer_open && customizable(app) {
         rail = rail.editing();
     }
     let height = rail.measure_rail(ui, width, |ui, _footer| footer_controls(ui, app)).y;
@@ -280,10 +288,16 @@ pub(crate) fn show_rail(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
 /// [`show_rail`] over the rail's slots `toolbar` and its last-used tools `last_used`.
 fn show_rail_over(app: &mut PdfCraftApp, ui: &mut egui::Ui, toolbar: &Tracked<Vec<ToolSlot<String>>>, last_used: &Tracked<LastUsed<String>>) {
     let current = current_tool(app);
+    // free-pdf-sdk: a profile that refuses preferences closes the drawer, and the rail offers no Edit Toolbar.
+    let customizable = customizable(app);
+    if !customizable {
+        app.hotbar.drawer_open = false;
+    }
     let editing = app.hotbar.drawer_open;
-    let mut rail = ToolRail::new(tl!("Toolbar").to_string(), toolbar, &current, last_used)
-        .edit_toolbar(tl!("Edit toolbar").to_string())
-        .edit_icon(IconId::new("settings"));
+    let mut rail = ToolRail::new(tl!("Toolbar").to_string(), toolbar, &current, last_used).edit_icon(IconId::new("settings"));
+    if customizable {
+        rail = rail.edit_toolbar(tl!("Edit toolbar").to_string());
+    }
     if editing {
         rail = rail.editing();
     }
