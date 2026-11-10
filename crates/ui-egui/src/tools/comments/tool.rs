@@ -26,6 +26,9 @@ pub struct PastePlacement {
     pub count: usize,
     /// Each copied comment's shape, for the outline that follows the pointer.
     pub outlines: Vec<pdfcraft_engine::CommentOutline>,
+    /// free-pdf-sdk: the features of the comment kinds the bundle holds (`None`: its text can't be read as XFDF), so
+    /// that it is let go once the profile refuses one of them (`enforce_profile`).
+    pub kinds: Option<crate::features::FeatureSet>,
 }
 
 /// The caret's snap for the page under the pointer: the snapped tip and the caret's side, in page units.

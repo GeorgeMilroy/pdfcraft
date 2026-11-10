@@ -576,13 +576,16 @@ fn show_tab_context_menu(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place,
             return;
         }
         Divider::horizontal().show(ui);
-        if MenuItem::new(tl!("Split right").to_string()).show(ui).ran {
-            chosen = Some(Action::Split { tab, down: false });
+        // free-pdf-sdk: split view, when the profile allows its command.
+        if app.profile.allows_id("view.split") {
+            if MenuItem::new(tl!("Split right").to_string()).show(ui).ran {
+                chosen = Some(Action::Split { tab, down: false });
+            }
+            if MenuItem::new(tl!("Split down").to_string()).show(ui).ran {
+                chosen = Some(Action::Split { tab, down: true });
+            }
+            Divider::horizontal().show(ui);
         }
-        if MenuItem::new(tl!("Split down").to_string()).show(ui).ran {
-            chosen = Some(Action::Split { tab, down: true });
-        }
-        Divider::horizontal().show(ui);
         if MenuItem::new(reveal_label.clone()).enabled(CAN_REVEAL && path.is_some()).show(ui).ran
             && let Some(id) = doc
         {

@@ -147,15 +147,21 @@ fn allowed_fill_tools(app: &PdfCraftApp) -> impl Iterator<Item = &'static FillTo
 /// The built-in slots, then one slot for each of `user` commands. A tool the profile refuses is left out, and a slot
 /// left with no tool with it.
 fn slots_with(app: &PdfCraftApp, user: &[String]) -> Vec<ToolSlot<String>> {
+    // free-pdf-sdk: cropping is page organization: a profile that refuses it has no Crop (hidden, not greyed), and
+    // Hand ends the first group.
+    let crop = app.profile.allows_id(TOOL_CROP);
+    let hand = vec![rail_tool(TOOL_HAND)];
     let mut slots = vec![
         ToolSlot::new(SLOT_SELECT, vec![rail_tool(TOOL_SELECT)]),
-        ToolSlot::new(SLOT_HAND, vec![rail_tool(TOOL_HAND)]),
-        ToolSlot::ending_group(SLOT_CROP, vec![rail_tool(TOOL_CROP)]),
+        if crop { ToolSlot::new(SLOT_HAND, hand) } else { ToolSlot::ending_group(SLOT_HAND, hand) },
     ];
+    if crop {
+        slots.push(ToolSlot::ending_group(SLOT_CROP, vec![rail_tool(TOOL_CROP)]));
+    }
     // Older custom toolbars may already have these actions in their preferred positions.
-    // Give each a default slot only when the user has not pinned it.
+    // Give each a default slot only when the user has not pinned it. free-pdf-sdk: and the profile allows it.
     let history = [(SLOT_UNDO, "edit.undo"), (SLOT_REDO, "edit.redo")];
-    let mut defaults = history.into_iter().filter(|(_, id)| !user.iter().any(|tool| tool == id)).peekable();
+    let mut defaults = history.into_iter().filter(|(_, id)| app.profile.allows_id(id) && !user.iter().any(|tool| tool == id)).peekable();
     while let Some((id, command)) = defaults.next() {
         let tools = vec![rail_tool(command)];
         slots.push(if defaults.peek().is_none() { ToolSlot::ending_group(id, tools) } else { ToolSlot::new(id, tools) });

@@ -98,6 +98,20 @@ impl CanvasTool for SnapshotTool<'_> {
     }
 }
 
+/// free-pdf-sdk: what the snapshot area bar offers: Print area… with printing (`print.dialog`), Save as image… with
+/// exporting an image (`export.image`). With neither there is no bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AreaOffers {
+    pub print: bool,
+    pub save: bool,
+}
+
+impl AreaOffers {
+    pub(crate) fn of(profile: &crate::profile::UiProfile) -> Self {
+        Self { print: profile.allows_id("print.dialog"), save: profile.allows_id("export.image") }
+    }
+}
+
 /// The fixed task bar under the kept area `area_pick` (page, view-space rect) with what can be done
 /// with it: the choice made this pass. The outline itself is the page body's (marching ants).
 pub(crate) fn area_bar(
@@ -106,18 +120,22 @@ pub(crate) fn area_bar(
     placed: &[PlacedPage],
     area_pick: Option<(usize, [f32; 4])>,
     rotation: u16,
+    offers: AreaOffers,
     page_size_of: impl Fn(usize) -> (f32, f32),
 ) -> Option<AreaChoice> {
+    if !(offers.print || offers.save) {
+        return None;
+    }
     let (page, area) = area_pick?;
     let placed = placed.iter().find(|p| p.page == page)?;
     let screen = PageXform::of(placed, rotation, page_size_of(page)).view_rect(area);
     let anchor = [screen.left_top(), screen.right_top(), screen.right_bottom(), screen.left_bottom()].map(|p| body.view.to_doc(p));
     let mut choice = None;
     TaskBar::fixed(tl!("Snapshot area"), &anchor).show(ui, body.rect, |ui, _cx| {
-        if craft::ui::buttons::Button::new(tl!("Print area…")).show(ui).clicked() {
+        if offers.print && craft::ui::buttons::Button::new(tl!("Print area…")).show(ui).clicked() {
             choice = Some(AreaChoice::Print);
         }
-        if craft::ui::buttons::Button::new(tl!("Save as image…")).show(ui).clicked() {
+        if offers.save && craft::ui::buttons::Button::new(tl!("Save as image…")).show(ui).clicked() {
             choice = Some(AreaChoice::Save);
         }
     });
@@ -186,6 +204,10 @@ impl PdfCraftApp {
     /// Print ▸ Selected area: the Print dialog for only `view_rect` (page view points, y down) of
     /// `page`, sized like a page of its own (Fit to paper or Actual size).
     pub(crate) fn open_print_area(&mut self, page: usize, view_rect: [f32; 4]) {
+        // free-pdf-sdk: printing the area is printing.
+        if !self.profile.allows_id("print.dialog") {
+            return;
+        }
         let Some((_, id)) = self.active_ids() else { return };
         let Some(height) = self.session.get(id).and_then(|d| d.info.pages.get(page)).map(|p| f64::from(p.height)) else { return };
         self.open_print();
@@ -204,6 +226,11 @@ impl PdfCraftApp {
     /// The last snapshot is used when it was taken of that area; otherwise (another tab
     /// snapshotted since) the area is rendered again.
     pub(crate) fn save_snapshot_image(&mut self, ctx: &egui::Context, index: usize, page: usize, view_rect: [f32; 4]) {
+        // free-pdf-sdk: a picture of the area is an exported image, which the profile may refuse.
+        if !self.profile.allows_id("export.image") {
+            self.notify(tl!("Not allowed"));
+            return;
+        }
         let this_area = self.views.get(index).is_some_and(|v| self.last_snapshot_of == Some((v.id, page, view_rect)));
         let png = match self.last_snapshot.as_ref() {
             Some((w, h, pixels)) if this_area => pdfcraft_engine::export::encode_png(*w, *h, pixels),
