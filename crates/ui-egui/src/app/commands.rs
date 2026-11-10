@@ -152,6 +152,13 @@ impl PdfCraftApp {
             if !organize {
                 view.organize = false;
             }
+            // free-pdf-sdk: copied comments hanging on the pointer are let go, as Escape lets them go, once the profile
+            // refuses pasting them (the command, or the feature of a kind they hold): their next click would paste them.
+            if view.session.comments.paste.as_ref().is_some_and(|p| {
+                !self.profile.allows_id("comment.paste") || p.kinds.is_some_and(|kinds| kinds.iter().any(|f| !self.profile.allows_feature(f)))
+            }) {
+                view.session.comments.paste = None;
+            }
         }
         if self.palette_open && !self.shows_command("view.palette") {
             self.palette_open = false;

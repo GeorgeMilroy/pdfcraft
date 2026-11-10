@@ -806,7 +806,7 @@ impl Prefs<'_> {
     fn documents_page(&self) -> PageSpec<'_> {
         let d = &*self.draft;
         let v = &d.view_defaults;
-        let rows = vec![
+        let mut rows = vec![
             // free-pdf-sdk: Edit, Convert and E-Sign open their tool group: offered while the profile shows it.
             choice_row("view.mode", tl!("Default workspace mode"), d.default_mode, &self.offered_modes())
                 .help(tl!("Used when opening PDFs. An explicit launch or control mode takes precedence for the session.")),
@@ -822,13 +822,20 @@ impl Prefs<'_> {
                 .help(tl!("Used when a PDF doesn't ask for a layout or zoom. Continuous scrolling never snaps between pages.")),
             RowSpec::new("view.zoom", tl!("Custom zoom (%)"), RowKind::int((v.zoom * 100.0).round() as i64, 8..=6400)),
             RowSpec::new("view.always", tl!("Always use my default zoom and page layout"), RowKind::Bool(d.always_default_view)),
-            RowSpec::new("view.text_links", tl!("Open web and email addresses written in the page text"), RowKind::Bool(d.text_links))
-                .help(tl!("Only web (http, https) and email addresses open, and PdfCraft asks first, as for other links.")),
+        ];
+        // free-pdf-sdk: not while the profile turns web links off (`external_links`): then no address opens anyway.
+        if self.app.profile.external_links != Some(false) {
+            rows.push(
+                RowSpec::new("view.text_links", tl!("Open web and email addresses written in the page text"), RowKind::Bool(d.text_links))
+                    .help(tl!("Only web (http, https) and email addresses open, and PdfCraft asks first, as for other links.")),
+            );
+        }
+        rows.extend([
             choice_row("view.units", tl!("Units"), d.units, &unit_table()).help(tl!("For page sizes and margins.")),
             choice_row("view.scroll_speed", tl!("Scroll speed (mouse wheel and arrow keys)"), d.scroll_speed, &speed_table()),
             RowSpec::new("view.invert_middle", tl!("Invert middle-button drag"), RowKind::Bool(d.invert_middle_drag))
                 .help(tl!("Panning or auto-scrolling with the middle (wheel) button moves the page the other way.")),
-        ];
+        ]);
         PageSpec::new("documents", tl!("Documents and view"), rows)
     }
 
@@ -856,19 +863,27 @@ impl Prefs<'_> {
         let mut languages = vec![Entry::new(FOLLOW_ID, t.date_follow.clone())];
         languages.extend(DATE_LANGUAGES.iter().map(|l| Entry::new(l.code, date_language_picker_name(self.ctx, l))));
         let language = d.date_language.as_deref().filter(|c| DATE_LANGUAGES.iter().any(|l| l.code == *c)).unwrap_or(FOLLOW_ID);
-        let rows = vec![
-            RowSpec::new("fill.flatten", tl!("Flatten Fill & Sign when saving"), RowKind::Bool(d.flatten_fill_sign_on_save))
-                .help(tl!("Text, marks and signatures become part of the page. Other comments stay editable.")),
-            RowSpec::new(
-                "fill.ask_lock",
-                tl!("Otherwise, ask on the first save after a signature is placed"),
-                RowKind::Bool(d.ask_to_lock_signatures),
-            )
-            .enabled(!d.flatten_fill_sign_on_save),
+        let mut rows = Vec::new();
+        // free-pdf-sdk: locking marks into the page is flattening, which the profile may refuse.
+        if self.app.profile.allows_feature(Feature::Flatten) {
+            rows.push(
+                RowSpec::new("fill.flatten", tl!("Flatten Fill & Sign when saving"), RowKind::Bool(d.flatten_fill_sign_on_save))
+                    .help(tl!("Text, marks and signatures become part of the page. Other comments stay editable.")),
+            );
+            rows.push(
+                RowSpec::new(
+                    "fill.ask_lock",
+                    tl!("Otherwise, ask on the first save after a signature is placed"),
+                    RowKind::Bool(d.ask_to_lock_signatures),
+                )
+                .enabled(!d.flatten_fill_sign_on_save),
+            );
+        }
+        rows.extend([
             RowSpec::new("fill.date_preset", tl!("Fill & Sign dates"), RowKind::choice(preset, presets)).keywords(tl!("Date format")),
             RowSpec::new("fill.date_pattern", tl!("Pattern"), RowKind::CustomRows).keywords(tl!("Date format")).help(t.date_help.as_str()),
             RowSpec::new("fill.date_language", tl!("Language"), RowKind::choice(language, languages)).keywords(tl!("Date format")),
-        ];
+        ]);
         PageSpec::new("fill", tl!("Fill & Sign"), rows)
     }
 

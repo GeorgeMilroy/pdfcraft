@@ -145,11 +145,17 @@ fn allowed_fill_tools(app: &PdfCraftApp) -> impl Iterator<Item = &'static FillTo
 /// The built-in slots, then one slot for each of `user` commands. A tool the profile refuses is left out, and a slot
 /// left with no tool with it.
 fn slots_with(app: &PdfCraftApp, user: &[String]) -> Vec<ToolSlot<String>> {
+    // free-pdf-sdk: cropping is page organization: a profile that refuses it has no Crop (hidden, not greyed), and
+    // Hand ends the first group.
+    let crop = app.profile.allows_id(TOOL_CROP);
+    let hand = vec![rail_tool(TOOL_HAND)];
     let mut slots = vec![
         ToolSlot::new(SLOT_SELECT, vec![rail_tool(TOOL_SELECT)]),
-        ToolSlot::new(SLOT_HAND, vec![rail_tool(TOOL_HAND)]),
-        ToolSlot::ending_group(SLOT_CROP, vec![rail_tool(TOOL_CROP)]),
+        if crop { ToolSlot::new(SLOT_HAND, hand) } else { ToolSlot::ending_group(SLOT_HAND, hand) },
     ];
+    if crop {
+        slots.push(ToolSlot::ending_group(SLOT_CROP, vec![rail_tool(TOOL_CROP)]));
+    }
     let groups = comments::GROUPS.len();
     for (g, tools) in comments::GROUPS.iter().enumerate() {
         let tools: Vec<_> = tools.iter().filter(|tool| app.profile.allows_id(tool.command())).map(|tool| rail_tool(tool.command())).collect();

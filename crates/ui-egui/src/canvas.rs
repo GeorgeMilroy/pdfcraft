@@ -939,6 +939,8 @@ struct PageBodyCx<'a> {
     copy_offered: bool,
     /// free-pdf-sdk: the text selection bar's actions the profile allows.
     selection_offers: selection::SelectionOffers,
+    /// free-pdf-sdk: what the snapshot area bar offers.
+    area_offers: crate::zoom_snap::AreaOffers,
 }
 
 impl PageBodyCx<'_> {
@@ -1665,8 +1667,9 @@ fn page_body(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallbac
     }
     if cx.chosen == QuickTool::Snapshot {
         let sizes = cx.sizes;
-        out.area_choice =
-            crate::zoom_snap::area_bar(ui, body, body.pages, session.area_pick, cx.rotation, |page| sizes.get(page).copied().unwrap_or_default());
+        out.area_choice = crate::zoom_snap::area_bar(ui, body, body.pages, session.area_pick, cx.rotation, cx.area_offers, |page| {
+            sizes.get(page).copied().unwrap_or_default()
+        });
     }
     if cx.unobstructed && matches!(cx.tool, QuickTool::Select | QuickTool::ColumnSelect) {
         out.copy_selected = selection::selection_bar(
@@ -1744,7 +1747,9 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
     let show_secured_notice = app.show_secured_notice;
     // Offer to lock a just-placed signature (#2149) on the same terms the save-time question
     // asks: one is still there, saving doesn't lock it anyway, and the document isn't signed.
+    // free-pdf-sdk: and the profile allows flattening, which locking is.
     let lock_offer = !app.flatten_fill_sign_on_save
+        && app.profile.allows_feature(crate::features::Feature::Flatten)
         && app.placed_signatures.contains(&doc_id)
         && doc.info.annotations.iter().any(|a| a.fill_sign)
         && !doc.is_signed();
@@ -1938,7 +1943,8 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
         can_modify,
         can_copy: doc.allows_copying(),
         comments_hidden: doc.comments_hidden(),
-        text_links: app.text_links,
+        // free-pdf-sdk: addresses written as page text are links only while the profile lets web links open.
+        text_links: app.text_links && app.profile.external_links != Some(false),
         unobstructed,
         prefs: &app.comment_prefs,
         redact_hover: (app.redact_prefs.hover_fill, app.redact_prefs.opacity),
@@ -1950,6 +1956,7 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
         field_offers: crate::forms_ui::FieldOffers::of(&app.profile),
         copy_offered: app.profile.allows_id("edit.copy"),
         selection_offers: selection::SelectionOffers::of(&app.profile),
+        area_offers: crate::zoom_snap::AreaOffers::of(&app.profile),
     };
     let source = DocPages::new(&app.session, doc_id).rotated(state.rotation).revisions(revisions).reports(reports);
     // A modal over the pages blocks the canvas's keys and presses in the framework, so the view needs no gate here.

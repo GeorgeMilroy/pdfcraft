@@ -277,6 +277,11 @@ impl PdfCraftApp {
     /// second view in the second pane (the same document, twice); another tab moves there (two
     /// documents side by side). A tab of the second pane only turns the split.
     pub fn split_tab(&mut self, ctx: &egui::Context, index: usize, down: bool) {
+        // free-pdf-sdk: split view is the app's (`view.split`): the tab menu, a tab dropped on the page area and the
+        // command all come here.
+        if !self.profile.allows_id("view.split") {
+            return;
+        }
         self.settle_panes(ctx);
         let Some(place) = self.place_of(index) else { return };
         match place {
@@ -458,12 +463,16 @@ pub(crate) fn page_area(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let active = usize::from(app.active.and_then(|i| app.views.get(i)).is_some_and(|v| v.pane.place == Place::Second));
     // The drop rule reads the open views up front: the views closure below borrows the app.
     let open: HashSet<u64> = app.views.iter().map(|v| v.pane.key).collect();
+    // free-pdf-sdk: a tab dropped on the page area splits it only where the profile allows split view.
+    let splits = app.profile.allows_id("view.split");
     let views = SplitViews::new(tl!("Pages").to_string(), layout, Bind::bound(&mut at))
         .count(1)
         .active(active)
         .pane_press(PanePress::Interact)
-        .takes_tabs::<StripTab>(|documents, _| {
-            !documents.is_empty() && documents.iter().all(|d| matches!(d, StripTab::View(key) if open.contains(key)))
+        .takes_tabs::<StripTab>(|documents, target| {
+            (splits || !matches!(target, TabDropTarget::SplitEnd))
+                && !documents.is_empty()
+                && documents.iter().all(|d| matches!(d, StripTab::View(key) if open.contains(key)))
         })
         .show_panes(ui, |ui, _, pane| {
             let place = if pane.index == 0 { Place::Main } else { Place::Second };
@@ -508,7 +517,7 @@ pub(crate) fn page_area(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                         app.move_tab_to(index, place);
                     }
                 }
-                TabDropTarget::SplitEnd => {
+                TabDropTarget::SplitEnd if app.profile.allows_id("view.split") => {
                     // The strip selects a tab as its drag starts. With other tabs in the pane,
                     // dropping it on a new split moves it rather than making a second view of it.
                     if app.place_of(index) == Some(Place::Main) && app.tabs_in(Place::Main).len() > 1 {

@@ -32,11 +32,13 @@ pub struct FieldPropsDialog {
     held: HeldAnswer<FieldProps>,
     recent: RecentColours,
     pending_colour: Option<ColorRequest>,
+    /// free-pdf-sdk: the profile allows JavaScript, which a custom calculation script is (kept by [`finish`]).
+    scripts: bool,
 }
 
 impl FieldPropsDialog {
-    fn new(draft: FieldDraft, recent: RecentColours) -> Self {
-        FieldPropsDialog { id: dialog_id("field-properties"), draft, held: HeldAnswer::new(), recent, pending_colour: None }
+    fn new(draft: FieldDraft, recent: RecentColours, scripts: bool) -> Self {
+        FieldPropsDialog { id: dialog_id("field-properties"), draft, held: HeldAnswer::new(), recent, pending_colour: None, scripts }
     }
 
     /// Writes the colour the picker answered for the colour row `key`, and ends any refusal shown for the old one.
@@ -91,7 +93,7 @@ pub(crate) fn open(app: &mut PdfCraftApp, name: &str, widget: usize, tab: FieldT
         o.others = others;
         o.actions = d.actions.clone();
     }
-    let dialog = FieldPropsDialog::new(d, app.recent_colours.clone());
+    let dialog = FieldPropsDialog::new(d, app.recent_colours.clone(), app.profile.allows_feature(crate::features::Feature::JavaScript));
     host::open(app, dialog);
 }
 
@@ -99,8 +101,10 @@ pub(crate) fn open(app: &mut PdfCraftApp, name: &str, widget: usize, tab: FieldT
 /// applies the properties OK filed, and answers the held OK with what the app did.
 pub(crate) fn finish(ctx: &egui::Context, app: &mut PdfCraftApp) {
     let recent = app.recent_colours.clone();
+    let scripts = app.profile.allows_feature(crate::features::Feature::JavaScript);
     let Some(dialog) = app.dialogs.get_mut::<FieldPropsDialog>() else { return };
     dialog.recent = recent;
+    dialog.scripts = scripts;
     let request = dialog.pending_colour.take();
     let filed = dialog.held.take();
     let (field, widget, typed) = (dialog.draft.field.clone(), dialog.draft.widget, dialog.draft.name.trim().to_string());
@@ -173,7 +177,8 @@ impl StackDialog for FieldPropsDialog {
         let refusal = self.held.refusal().map(|(reason, _)| reason.clone());
         let ready = !waiting;
         let title = tl!(self.draft.title());
-        let FieldPropsDialog { draft, recent, pending_colour, .. } = self;
+        let FieldPropsDialog { draft, recent, pending_colour, scripts, .. } = self;
+        let scripts = *scripts;
         // The footer's Locked box edits a copy: the form is bound over the draft itself.
         let mut locked = draft.locked;
         let out = FormDialog::new(title, Bind::bound(&mut *draft))
@@ -188,7 +193,7 @@ impl StackDialog for FieldPropsDialog {
                 if finish_held && !craft::ui::runtime::measure::active(ui.ctx()) {
                     form.request_close_as(CloseReason::Activated);
                 }
-                body(ui, d, Shared { recent: &*recent, pending_colour: &mut *pending_colour, refusal: refusal.as_ref(), waiting })
+                body(ui, d, Shared { recent: &*recent, pending_colour: &mut *pending_colour, refusal: refusal.as_ref(), waiting, scripts })
             });
         draft.locked = locked;
         // OK was pressed, by its button or by Enter: file the answer for the app; the dialog stays open.

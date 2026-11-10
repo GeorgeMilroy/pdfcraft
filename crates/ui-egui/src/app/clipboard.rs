@@ -367,8 +367,12 @@ impl PdfCraftApp {
 
     /// Copy the selected comments of tab `i` as XFDF, each with its replies: into the app's
     /// clipboard (for Paste in any tab or window) and onto the system clipboard as text. False
-    /// when nothing is selected.
+    /// when nothing is selected or the profile refuses it.
     pub fn copy_selected_comments(&mut self, i: usize) -> bool {
+        // free-pdf-sdk: a profile that refuses copying comments leaves Copy to the page's text.
+        if !self.profile.allows_id("comment.copy") {
+            return false;
+        }
         let Some(view) = self.views.get(i) else { return false };
         let keys = view.session.comments.selection();
         if keys.is_empty() {
@@ -396,6 +400,10 @@ impl PdfCraftApp {
     /// original and a bundle from a large page goes where it fits on a small one. The copies are
     /// selected once placed (see `apply_edit`).
     pub fn paste_comments(&mut self, ctx: &egui::Context, i: usize, text: Option<String>, at: Option<(usize, [f64; 2])>) -> bool {
+        // free-pdf-sdk: every way in (Paste, a pasted XFDF text, the menus) comes here.
+        if !self.profile.allows_id("comment.paste") {
+            return false;
+        }
         let Some(xfdf) = text.or_else(|| self.comment_clipboard.as_ref().map(|c| c.xfdf.clone())) else {
             self.notify_tr("Copy comments first");
             return false;
@@ -405,6 +413,12 @@ impl PdfCraftApp {
         let Some(doc) = self.session.get(id) else { return false };
         if !doc.allows_annotation() {
             self.notify_tr("The document's security settings don't allow this change");
+            return false;
+        }
+        // free-pdf-sdk: each pasted comment is one of its kind: the profile must allow every kind's feature, as for
+        // drawing one (a text it can't read pastes nothing).
+        if crate::features::xfdf_features(&xfdf).is_none_or(|kinds| kinds.iter().any(|f| !self.profile.allows_feature(f))) {
+            self.notify(tl!("Not allowed"));
             return false;
         }
         let count = pdfcraft_engine::comment_count(&xfdf);
@@ -421,8 +435,10 @@ impl PdfCraftApp {
                 let Some(view) = self.views.get_mut(i) else { return false };
                 view.session.comments.clear_selection();
                 let outlines = pdfcraft_engine::comment_outlines(&xfdf);
+                // free-pdf-sdk: the kinds it holds go with it, so that enforce_profile lets it go once the profile refuses one.
+                let kinds = crate::features::xfdf_features(&xfdf);
                 // PLAN: assumed `comments::PastePlacement { xfdf, bounds, count, outlines }` (pdf-comments-w8)
-                view.session.comments.paste = Some(comments::PastePlacement { xfdf, bounds, count, outlines });
+                view.session.comments.paste = Some(comments::PastePlacement { xfdf, bounds, count, outlines, kinds });
                 self.notify_tr("Click where the copied comments go; Escape lets them go");
                 true
             }

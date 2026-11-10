@@ -38,6 +38,8 @@ pub(super) struct Shared<'a> {
     pub(super) refusal: Option<&'a Label>,
     /// The OK is filed and waits for the app's answer: nothing more can be accepted.
     pub(super) waiting: bool,
+    /// free-pdf-sdk: the profile allows JavaScript, which a custom calculation script is.
+    pub(super) scripts: bool,
 }
 
 /// A `/Ff` bit as a check box reads it: `inverted` is checked while the bit is clear.
@@ -134,7 +136,7 @@ fn entries<T: Value + Copy>(values: &[T], name: impl Fn(T) -> String) -> Vec<Ent
 
 /// Draws Field Properties; returns whether OK can be accepted (it cannot while a filed OK waits for the app).
 pub(super) fn body(ui: &mut egui::Ui, d: &mut FieldDraft, shared: Shared<'_>) -> bool {
-    let Shared { recent, pending_colour, refusal, waiting } = shared;
+    let Shared { recent, pending_colour, refusal, waiting, scripts } = shared;
     let tabs = d.tabs();
     let keys: Vec<FieldTab> = tabs.iter().map(|(tab, _)| *tab).collect();
     let source = keyed(&keys, |key: &FieldTab| *key);
@@ -163,7 +165,7 @@ pub(super) fn body(ui: &mut egui::Ui, d: &mut FieldDraft, shared: Shared<'_>) ->
         FieldTab::Position => position_tab(ui, d),
         FieldTab::Format => format_tab(ui, d),
         FieldTab::Validate => validate_tab(ui, d),
-        FieldTab::Calculate => calculate_tab(ui, d),
+        FieldTab::Calculate => calculate_tab(ui, d, scripts),
         FieldTab::Actions => actions_tab(ui, d),
         FieldTab::Options => options_tab(ui, d),
     });

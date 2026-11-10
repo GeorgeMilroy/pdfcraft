@@ -301,7 +301,10 @@ fn tool_detail(app: &mut PdfCraftApp, ui: &mut egui::Ui, g: &'static ToolGroup) 
         }
         // Where the signing happens, not only in Preferences, and once: not also in the Sign
         // menu over the page, where it was easy to miss (#2149).
-        Checkbox::new(Bind::bound(&mut app.flatten_fill_sign_on_save)).label(tl!("Lock into the page when saving").to_owned()).show(ui);
+        // free-pdf-sdk: locking is flattening, which the profile may refuse.
+        if app.profile.allows_feature(Feature::Flatten) {
+            Checkbox::new(Bind::bound(&mut app.flatten_fill_sign_on_save)).label(tl!("Lock into the page when saving").to_owned()).show(ui);
+        }
     }
     if let Some(cmd) = run {
         app.run_command(ui.ctx(), cmd);

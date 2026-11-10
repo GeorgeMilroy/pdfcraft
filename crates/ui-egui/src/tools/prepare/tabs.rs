@@ -302,7 +302,9 @@ pub(super) fn actions_tab(ui: &mut egui::Ui, d: &mut FieldDraft) {
 /// unless another calculation is chosen. The JavaScript engine runs no script past 256 KiB either.
 const MAX_EDITED_SCRIPT: usize = 256 * 1024;
 
-pub(super) fn calculate_tab(ui: &mut egui::Ui, d: &mut FieldDraft) {
+/// free-pdf-sdk: without `scripts` (the profile's JavaScript) a custom calculation script is offered only to keep the
+/// one the field has, shown and not edited.
+pub(super) fn calculate_tab(ui: &mut egui::Ui, d: &mut FieldDraft, scripts: bool) {
     #[derive(PartialEq, Clone, Copy)]
     enum Mode {
         None,
@@ -322,12 +324,19 @@ pub(super) fn calculate_tab(ui: &mut egui::Ui, d: &mut FieldDraft) {
         Calculate::Custom(_) => Mode::Custom,
     };
     let mut m = mode;
-    let options = [
+    // free-pdf-sdk: a custom calculation is JavaScript: without that feature it is offered only while the field has
+    // one of its own, which then shows read-only.
+    let had_script = matches!(d.original.as_ref().as_ref().map(|o| &o.calculate), Some(Calculate::Custom(_)));
+    let offers_custom = scripts || had_script || mode == Mode::Custom;
+    let options: Vec<(Mode, &str)> = [
         (Mode::None, tl!("Value is not calculated")),
         (Mode::Simple, tl!("Value is the")),
         (Mode::Notation, tl!("Simplified field notation:")),
         (Mode::Custom, tl!("Custom calculation script:")),
-    ];
+    ]
+    .into_iter()
+    .filter(|(option, _)| *option != Mode::Custom || offers_custom)
+    .collect();
     let calculate = &mut d.calculate;
     let (others, refused) = (&d.others, &mut d.script_refused);
     radios(ui, tl!("Calculation"), &mut m, &options, |ui, shown| match (shown, &mut *calculate) {
@@ -355,7 +364,7 @@ pub(super) fn calculate_tab(ui: &mut egui::Ui, d: &mut FieldDraft) {
             });
             note(ui, tl!("Field names with + - * / and parentheses; put \\ before spaces in names."));
         }
-        (Mode::Custom, Calculate::Custom(js)) => custom_script(ui, js, refused),
+        (Mode::Custom, Calculate::Custom(js)) => custom_script(ui, js, refused, scripts),
         _ => {}
     });
     if m != mode {
@@ -375,9 +384,17 @@ pub(super) fn calculate_tab(ui: &mut egui::Ui, d: &mut FieldDraft) {
 /// stopped at. Without it a long script would grow the box past what any layout can show.
 const SCRIPT_LINES: usize = 10;
 
-/// The custom calculation script's box, with the 256 KiB rule on what it edits.
-fn custom_script(ui: &mut egui::Ui, js: &mut String, refused: &mut bool) {
+/// The custom calculation script's box, with the 256 KiB rule on what it edits; read-only without `scripts`.
+fn custom_script(ui: &mut egui::Ui, js: &mut String, refused: &mut bool, scripts: bool) {
     let label = tl!("Custom calculation script:");
+    if !scripts {
+        // free-pdf-sdk: shown as it is (selectable, so it can be copied), not edited.
+        let start = js.get(..js.floor_char_boundary(MAX_EDITED_SCRIPT)).unwrap_or_default().to_string();
+        Field::new(label).id_salt("calc-script").show(ui, |ui, _| {
+            TextField::new(label, Bind::given(start.clone())).lines(6).max_lines(SCRIPT_LINES).mono().read_only(true).show(ui);
+        });
+        return;
+    }
     if js.len() > MAX_EDITED_SCRIPT {
         // Too long to edit: its start is shown, read-only (selectable, so it can be copied).
         let kib = (js.len() / 1024).to_string();
