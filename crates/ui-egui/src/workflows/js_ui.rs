@@ -107,6 +107,9 @@ impl PdfCraftApp {
                     "The form asks to be submitted to {u}; PdfCraft doesn't send form data. Save the document to keep your entries.",
                     &[("u", &u)],
                 ),
+                // free-pdf-sdk: as File ▸ Save As: refused where the profile refuses file.save_as (Download off, the
+                // command hidden, or no saving at all).
+                Request::SaveAs if !self.profile.allows_id("file.save_as") => self.notify(tl!("Not allowed")),
                 Request::SaveAs => {
                     if let Some(i) = view {
                         self.save_view(ctx, i, crate::SaveTarget::As);
@@ -364,6 +367,12 @@ impl PdfCraftApp {
     /// as a link's is (#2081).
     #[cfg(not(target_arch = "wasm32"))]
     fn request_script_document(&mut self, id: DocId, path: &str) {
+        // free-pdf-sdk: another file opens in a tab of its own: not without tabs and File ▸ Open, as for a link to
+        // another PDF.
+        if !self.profile.allows_feature(crate::features::Feature::App) || !self.profile.allows_id("file.open") {
+            self.notify(tl!("Not allowed"));
+            return;
+        }
         if self.pending_remote_link.is_some() || self.pending_link.is_some() {
             return;
         }
@@ -382,8 +391,14 @@ impl PdfCraftApp {
     }
 
     /// Run the JavaScript action of link `index` on page `page` (0-based; its place in the page's
-    /// annotations), clicked in document `id` (#2081). A failed script changes nothing.
+    /// annotations), clicked in document `id` (#2081). A failed script changes nothing. free-pdf-sdk: refused, as a
+    /// push button's script is, when the profile leaves JavaScript out ("Not allowed", not the engine's hint to turn
+    /// JavaScript on in Preferences).
     pub fn run_link_script(&mut self, ctx: &egui::Context, id: DocId, page: usize, index: usize) {
+        if !self.profile.allows_feature(crate::features::Feature::JavaScript) {
+            self.notify(tl!("Not allowed"));
+            return;
+        }
         if !self.commit_form_typing(ctx) {
             return;
         }

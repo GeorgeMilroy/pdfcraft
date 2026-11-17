@@ -466,7 +466,8 @@ impl SelectionAction {
     /// free-pdf-sdk: the command whose availability in the profile shows the action.
     fn command(self) -> &'static str {
         match self {
-            Self::Note => comments::CommentTool::Note.command(),
+            // A highlight carrying the note (`ComposerKind::TextNote`), so the highlight's command.
+            Self::Note => comments::CommentTool::Highlight.command(),
             Self::Markup(tool) => tool.command(),
             Self::Replace => comments::CommentTool::ReplaceText.command(),
             Self::Copy => "edit.copy",

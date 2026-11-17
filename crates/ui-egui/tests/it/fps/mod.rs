@@ -10,3 +10,4 @@ mod profile_gates_d1;
 mod profile_gates_d2;
 mod profile_gates_e;
 mod profile_gates_f;
+mod profile_gates_g;
