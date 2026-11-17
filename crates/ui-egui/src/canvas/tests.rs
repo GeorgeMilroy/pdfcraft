@@ -707,3 +707,55 @@ fn replace_all_is_one_undo_step_and_counts_pages_whose_matches_had_no_paragraph(
     let doc = h.state().session.get(id).unwrap();
     assert_eq!((doc.undo_depth(), &doc.bytes), (depth, &before), "one undo puts both pages back");
 }
+
+/// free-pdf-sdk: Lock now is a step the profile's undo log knows, so it can be undone under a profile that limits
+/// features as without one.
+#[test]
+fn locking_fill_and_sign_marks_can_be_undone_under_a_feature_profile() {
+    use crate::profile::UiProfile;
+    let ctx = egui::Context::default();
+    for profile in [UiProfile::default(), UiProfile { features: Some(crate::features::FeatureSet::all()), ..UiProfile::default() }] {
+        let mut app = PdfCraftApp::for_unit_tests();
+        app.open_bytes(&ctx, "doc.pdf", None, fox_pages_pdf()).unwrap();
+        app.set_profile(profile);
+        let id = app.views[0].id;
+        let shape = pdfcraft_engine::Shape::Mark { rect: [20.0, 20.0, 32.0, 32.0], mark: pdfcraft_engine::FillMark::Check };
+        let style = pdfcraft_engine::Style::default_for(&shape);
+        let mark = pdfcraft_engine::NewAnnotation { page: 0, shape, style, contents: String::new(), author: "A".into() };
+        assert!(app.apply_edit(&ctx, pdfcraft_engine::Edit::AddAnnotation(mark)));
+        let marked = |app: &PdfCraftApp| app.session.get(id).unwrap().info.annotations.iter().any(|a| a.fill_sign);
+        assert!(marked(&app));
+        app.lock_signatures_now(&ctx, id);
+        assert!(!marked(&app), "locked into the page; {:?}", app.posted_notices);
+        app.undo(&ctx);
+        assert!(marked(&app), "the lock is undone; {:?}", app.posted_notices);
+    }
+}
+
+/// free-pdf-sdk: a new bookmark on a document whose security refuses it runs pdfcraft's own code (the Bookmarks
+/// panel opens, to rename it) unless the profile refuses it.
+#[test]
+fn a_new_bookmark_on_a_document_that_refuses_it_runs_as_pdfcraft_ships() {
+    use crate::features::{Feature, FeatureSet};
+    use crate::profile::UiProfile;
+    use craft::ui::notices::PostedNotice;
+    let ctx = egui::Context::default();
+    let mut source = PdfCraftApp::for_unit_tests();
+    source.open_bytes(&ctx, "doc.pdf", None, fox_pages_pdf()).unwrap();
+    let protect =
+        pdfcraft_engine::Protection { permissions_password: Some("owner".into()), changes: pdfcraft_engine::Changes::None, ..Default::default() };
+    assert!(source.apply_edit(&ctx, pdfcraft_engine::Edit::Protect(protect)));
+    let restricted = source.session.save_bytes(source.views[0].id).unwrap().as_ref().clone();
+    let mut no_bookmarks = FeatureSet::all();
+    no_bookmarks.remove(Feature::Bookmarks);
+    for (profile, runs) in [(UiProfile::default(), true), (UiProfile { features: Some(no_bookmarks), ..UiProfile::default() }, false)] {
+        let mut app = PdfCraftApp::for_unit_tests();
+        app.open_bytes(&ctx, "restricted.pdf", None, restricted.clone()).unwrap();
+        app.set_profile(profile);
+        app.set_right(None);
+        app.posted_notices.clear();
+        app.bookmark_action(&ctx, crate::panels::BmAction::New);
+        assert_eq!(app.right() == Some(crate::RightPanel::Bookmarks), runs, "{:?}", app.posted_notices);
+        assert_eq!(app.posted_notices.contains(&PostedNotice::new("Not allowed")), !runs, "{:?}", app.posted_notices);
+    }
+}

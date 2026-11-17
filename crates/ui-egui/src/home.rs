@@ -199,10 +199,14 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                     },
                 );
             }
-            Stack::new().label(tl!("Recommended tools")).fill_width().surface(SurfaceKind::Raised).pad(Pad::Regular).show(ui, |ui, _| {
-                let _ = Text::new(tl!("Recommended tools").to_string()).role(TypeRole::Heading).show(ui);
-                recommended_grid(ui, &recommended, open_file, &asked);
-            });
+            // free-pdf-sdk: the card shows with something in it: a recommended tool the profile offers and isn't
+            // pinned, or Open file.
+            if !recommended.is_empty() || open_file {
+                Stack::new().label(tl!("Recommended tools")).fill_width().surface(SurfaceKind::Raised).pad(Pad::Regular).show(ui, |ui, _| {
+                    let _ = Text::new(tl!("Recommended tools").to_string()).role(TypeRole::Heading).show(ui);
+                    recommended_grid(ui, &recommended, open_file, &asked);
+                });
+            }
             if !pinnable {
                 return;
             }
