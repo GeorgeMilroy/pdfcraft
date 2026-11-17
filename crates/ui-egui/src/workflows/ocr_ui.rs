@@ -1078,7 +1078,11 @@ impl PdfCraftApp {
         // The guard refuses a result that no longer fits its document (the user edited, or
         // redacted, while the worker was out); its reason says so.
         let step_before = self.session.get(doc).and_then(|d| d.undo_step());
-        match self.session.apply_ocr_checked(doc, &found, &guard) {
+        // free-pdf-sdk: a step the profile's undo log knows.
+        let depth = self.undo_depth(doc);
+        let applied = self.session.apply_ocr_checked(doc, &found, &guard);
+        self.log_engine_steps(doc, depth, [crate::features::Feature::Ocr].into_iter().collect());
+        match applied {
             Ok(words) => {
                 if let Some(info) = self.session.get(doc).map(|d| d.info.clone())
                     && let Some(view) = self.views.iter_mut().find(|v| v.id == doc)
