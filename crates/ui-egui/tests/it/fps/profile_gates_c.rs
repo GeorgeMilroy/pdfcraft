@@ -266,5 +266,8 @@ fn the_selection_bar_shows_only_the_actions_the_profile_allows() {
         (count("Highlight"), count("Copy"), count("Add comment"))
     };
     assert_eq!(bar(UiProfile::default()), (1, 1, 1));
-    assert_eq!(bar(hiding(&["comment.highlight", "edit.copy"])), (0, 0, 1));
+    // Add comment makes a highlight carrying the note: it answers to comment.highlight, not comment.note.
+    assert_eq!(bar(hiding(&["comment.highlight", "edit.copy"])), (0, 0, 0));
+    assert_eq!(bar(hiding(&["comment.note"])), (1, 1, 1));
+    assert_eq!(bar(without(&[Feature::Markup])), (0, 1, 0));
 }
