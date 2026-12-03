@@ -708,6 +708,81 @@ fn replace_all_is_one_undo_step_and_counts_pages_whose_matches_had_no_paragraph(
     assert_eq!((doc.undo_depth(), &doc.bytes), (depth, &before), "one undo puts both pages back");
 }
 
+/// free-pdf-sdk: a tab action the profile refuses does nothing, whichever menu row or button asked for it: the tab
+/// group editor's Close group needs closing tabs, and its Ungroup, as a new group, the app feature.
+#[test]
+fn tab_actions_follow_the_profile() {
+    use crate::features::{Feature, FeatureSet};
+    use crate::profile::UiProfile;
+    use crate::tab_context::Action;
+    let ctx = egui::Context::default();
+    // Three tabs, the first two in a group.
+    let grouped = |profile: UiProfile| {
+        let mut app = PdfCraftApp::for_unit_tests();
+        for name in ["one.pdf", "two.pdf", "three.pdf"] {
+            app.open_bytes(&ctx, name, None, fox_pages_pdf()).unwrap();
+        }
+        let group = app.create_tab_group("Work".into(), crate::tab_group::TabGroupColor::Blue);
+        app.add_tab_to_group(0, group);
+        app.add_tab_to_group(1, group);
+        app.set_profile(profile);
+        (app, group)
+    };
+    let no_close = UiProfile { hidden: ["file.close".to_string()].into_iter().collect(), ..UiProfile::default() };
+    for (profile, closes) in [(UiProfile::default(), true), (no_close, false)] {
+        let (mut app, group) = grouped(profile);
+        app.tab_action(&ctx, Action::CloseGroup(group));
+        assert_eq!(app.views.len(), if closes { 1 } else { 3 }, "Close group closes the group's tabs: {closes}");
+        let last = app.views.last().unwrap().view_key();
+        app.tab_action(&ctx, Action::Close(last));
+        assert_eq!(app.views.len(), if closes { 0 } else { 3 }, "Close Tab closes the tab: {closes}");
+    }
+    let mut no_app = FeatureSet::all();
+    no_app.remove(Feature::App);
+    for (profile, arranges) in [(UiProfile::default(), true), (UiProfile { features: Some(no_app), ..UiProfile::default() }, false)] {
+        let (mut app, group) = grouped(profile);
+        let last = app.views.last().unwrap().view_key();
+        app.tab_action(&ctx, Action::AddToNewGroup(last));
+        assert_eq!(app.tab_groups.len(), if arranges { 2 } else { 1 }, "a new group: {arranges}");
+        assert_eq!(app.editing_group.is_some(), arranges, "its editor opens: {arranges}");
+        app.tab_action(&ctx, Action::Ungroup(group));
+        assert_eq!(app.group(group).is_none(), arranges, "Ungroup: {arranges}");
+    }
+}
+
+/// free-pdf-sdk: renaming a tab's file is the app's, as the tab menu's Rename… row: under a profile without the app
+/// feature Rename doesn't open, whatever asks for it, and a name it took leaves the file as it is.
+#[test]
+fn renaming_a_tabs_file_needs_the_app_feature() {
+    use crate::features::{Feature, FeatureSet};
+    use crate::profile::UiProfile;
+    use craft::ui::patterns::form_dialogs::HostedParamDialog;
+    let ctx = egui::Context::default();
+    let dir = std::env::temp_dir().join(format!("pdfcraft-fps-tab-rename-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (file, renamed) = (dir.join("first.pdf"), dir.join("second.pdf"));
+    let mut no_app = FeatureSet::all();
+    no_app.remove(Feature::App);
+    for (profile, renames) in [(UiProfile::default(), true), (UiProfile { features: Some(no_app), ..UiProfile::default() }, false)] {
+        let _ = std::fs::remove_file(&renamed);
+        std::fs::write(&file, fox_pages_pdf()).unwrap();
+        let mut app = PdfCraftApp::for_unit_tests();
+        app.open_bytes(&ctx, "first.pdf", Some(file.to_string_lossy().into_owned()), fox_pages_pdf()).unwrap();
+        app.set_profile(profile);
+        let id = app.views[0].id;
+        // What the tab menu's Rename… row and a double click or Enter on the tab ask for. The dialog's key is file.rename.
+        app.start_rename(&ctx, id);
+        let open = app.dialogs.get_by_id::<HostedParamDialog>(craft::ui::dialog::dialog_id("file.rename")).is_some();
+        assert_eq!(open, renames, "Rename opens: {renames}");
+        // The dialog's Rename, with a new name typed.
+        app.rename_draft = Some(crate::dialogs::rename_ui::RenameDraft { id, name: "second".into() });
+        app.rename_with_draft(&ctx);
+        assert_eq!((renamed.exists(), file.exists()), (renames, !renames), "the file is renamed: {renames}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// free-pdf-sdk: Lock now is a step the profile's undo log knows, so it can be undone under a profile that limits
 /// features as without one.
 #[test]

@@ -628,6 +628,14 @@ impl PdfCraftApp {
         let html = pdfcraft_engine::a11y::report_html(report, &doc.name, &format!("{y}-{m:02}-{d:02}"), lang.code(), &crate::i18n::words);
         let stem = doc.name.trim_end_matches(".pdf").trim_end_matches(".PDF").to_string();
         let title = tl!("Save the accessibility report").to_string();
+        // free-pdf-sdk: written only while the profile still allows saving copies (Download), as at the start, and
+        // still offers a way to the report: its command, the Accessibility panel's button, or checking (`a11y.check`,
+        // whose Create report option writes it).
+        #[cfg(not(target_arch = "wasm32"))]
+        self.next_pick_while(|app| {
+            app.profile.allows_feature(Feature::Download)
+                && (app.shows_command("a11y.report") || app.profile.shows_panel(RightPanel::Accessibility) || app.shows_command("a11y.check"))
+        });
         self.write_files(&[(format!("{stem} Accessibility Report.html"), std::sync::Arc::new(html.into_bytes()))], &title);
     }
 

@@ -216,7 +216,8 @@ pub(crate) fn panel_spec(title: &str, cells: usize) -> PanelSpec {
 
 /// free-pdf-sdk: whether the user may change the toolbar's tools, a preference (`app.preferences`): without it the
 /// rail draws no Edit Toolbar button and the drawer that edits the toolbar stays closed. Moving the toolbar is the
-/// dock's, which a locked layout keeps ([`crate::profile::UiProfile::lock_layout`]).
+/// dock's, which keeps it in place in a locked layout and without Preferences
+/// ([`crate::profile::UiProfile::locks_layout`]).
 fn customizable(app: &PdfCraftApp) -> bool {
     app.profile.allows_id("app.preferences")
 }

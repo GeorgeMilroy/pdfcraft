@@ -114,6 +114,21 @@ impl PdfCraftApp {
         }
     }
 
+    /// free-pdf-sdk: whether the profile lets a tab's file be renamed: the app feature, which the tab menu's Rename…
+    /// row needs too.
+    pub(crate) fn allows_rename(&self) -> bool {
+        self.profile.allows_feature(crate::features::Feature::App)
+    }
+
+    /// free-pdf-sdk: puts the Rename dialog away once the profile refuses renaming ([`Self::allows_rename`]), with the
+    /// dialogs a profile change closes: it closes as a Cancel at the dialogs' next run, before it shows again, and
+    /// [`Self::rename_pass`] then drops the name typed.
+    pub(crate) fn close_refused_rename(&mut self) {
+        if !self.allows_rename() {
+            self.dialogs.close_by_id(dialog_id(KEY));
+        }
+    }
+
     /// Rename… for document `id` (tab menu, double-click on the tab): the dialog opens with the
     /// name, without its extension. Nothing happens for a document that has no file.
     pub(crate) fn start_rename(&mut self, ctx: &egui::Context, id: DocId) {
@@ -124,6 +139,11 @@ impl PdfCraftApp {
 
     /// Opens the Rename dialog for `draft`'s document with its name in the field.
     fn open_rename(&mut self, ctx: &egui::Context, draft: RenameDraft) {
+        // free-pdf-sdk: no Rename where the profile refuses it, whatever asked for it (the tab menu, a double click or
+        // Enter on the tab, a save that came to nothing).
+        if !self.allows_rename() {
+            return;
+        }
         let Some(doc) = self.session.get(draft.id) else { return };
         let Some(path) = doc.path.clone() else { return };
         let current = doc.name.clone();
@@ -176,6 +196,11 @@ impl PdfCraftApp {
     }
 
     fn rename_now(&mut self, id: DocId, typed: &str) {
+        // free-pdf-sdk: the file is renamed only while the profile allows it, also when a Save and Rename's save ends
+        // after the profile changed.
+        if !self.allows_rename() {
+            return;
+        }
         let Some(old) = self.session.get(id).and_then(|d| d.path.clone()) else { return };
         match self.session.rename_file(id, typed) {
             Ok(new) if new != old => {

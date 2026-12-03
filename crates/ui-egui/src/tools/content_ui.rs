@@ -1269,6 +1269,9 @@ impl crate::PdfCraftApp {
 
     /// Edit a PDF ▸ Add content ▸ Image: pick a file and place it in the middle of the current page.
     pub fn add_image_dialog(&mut self) {
+        // free-pdf-sdk: placed only while the profile still allows adding images.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.next_pick_for("edit.image");
         #[cfg(not(target_arch = "wasm32"))]
         self.pick_image(tl!("Choose an image"), |app, ctx, name, bytes| app.add_image(ctx, name, bytes));
         #[cfg(target_arch = "wasm32")]
@@ -1280,6 +1283,9 @@ impl crate::PdfCraftApp {
         if !self.offers_or_refuses("edit.edit_text") {
             return;
         }
+        // free-pdf-sdk: replaced only while the profile still offers Edit text & images, as at the start.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.next_pick_while(|app| crate::panels::offers(&app.profile, "edit.edit_text"));
         #[cfg(not(target_arch = "wasm32"))]
         self.pick_image(tl!("Replace image"), move |app, ctx, name, bytes| {
             app.apply_edit(
@@ -1303,6 +1309,9 @@ impl crate::PdfCraftApp {
         let file = self.session.get(id).map(|d| d.page_image_file(page, index));
         match file {
             Some(Ok((ext, bytes))) => {
+                // free-pdf-sdk: written only while the profile still offers Save Image As… (copying images).
+                #[cfg(not(target_arch = "wasm32"))]
+                self.next_pick_while(|app| crate::panels::offers(&app.profile, "edit.copy"));
                 self.write_files(&[(format!("Image page {} #{}.{ext}", page + 1, index + 1), std::sync::Arc::new(bytes))], "Save image");
             }
             Some(Err(e)) => self.notify_fmt("Couldn't save the image: {e}", &[("e", &e.to_string())]),
@@ -1483,6 +1492,9 @@ impl crate::PdfCraftApp {
         if !self.offers_or_refuses("edit.edit_text") {
             return;
         }
+        // free-pdf-sdk: replaced only while the profile still offers Edit text & images, as at the start.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.next_pick_while(|app| crate::panels::offers(&app.profile, "edit.edit_text"));
         #[cfg(not(target_arch = "wasm32"))]
         self.pick_image(tl!("Replace image"), move |app, ctx, name, bytes| {
             app.apply_edit(ctx, Edit::ReplaceImage { page, index, name, bytes: std::sync::Arc::new(bytes) });

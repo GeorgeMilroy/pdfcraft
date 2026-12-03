@@ -259,6 +259,18 @@ impl PdfCraftApp {
             }
         }
 
+        // free-pdf-sdk: without the app feature a tab moved along the strip (dropped there, or moved with its keys) changes
+        // no group, as the tab menu's group rows and the group editor change none: a move that would put the tab in a
+        // group, or take it out of its own (and so remove a group it leaves empty), puts it back where it was. A move that
+        // keeps its group goes ahead as pdfcraft's does.
+        if !self.profile.allows_feature(crate::features::Feature::App) && self.views.get(new_idx).is_some_and(|v| v.group != old_group) {
+            let mut view = self.views.remove(new_idx);
+            view.group = old_group;
+            self.views.insert(from.min(self.views.len()), view);
+            self.active = active.and_then(|k| self.tab_with_key(k));
+            return;
+        }
+
         if let Some(og) = old_group {
             self.cleanup_empty_group(og);
         }

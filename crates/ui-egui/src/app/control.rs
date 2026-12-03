@@ -135,7 +135,13 @@ impl PdfCraftApp {
                 dialogs::discard_inactive_password_drafts(self);
                 self.open_dialog_named(ctx, value)?;
             }
-            ("tools", _) if value == "full" => self.expand_all_tools(ctx),
+            ("tools", _) if value == "full" => {
+                // free-pdf-sdk: refused as the expanded view's own command (`tools.expand`) is.
+                if !self.shows_command("tools.expand") {
+                    return Err("the profile doesn't allow expanding All tools".into());
+                }
+                self.expand_all_tools(ctx);
+            }
             ("tools", _) => {
                 self.all_tools_full = false;
                 self.all_tools_expanded = value != "collapsed";

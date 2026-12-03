@@ -264,6 +264,9 @@ impl PdfCraftApp {
         // The web has no folder to pick: the results download.
         #[cfg(target_arch = "wasm32")]
         self.run_action_into(action, files, PathBuf::new());
+        // free-pdf-sdk: run only while the profile still allows the Action Wizard.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.next_pick_for("actions.wizard");
         #[cfg(not(target_arch = "wasm32"))]
         self.pick_first(PickRequest::folder("action.results").title(tl!("Choose a folder for the results")), None, move |app, _, dir| {
             app.run_action_into(action, files, dir)
@@ -340,6 +343,8 @@ impl PdfCraftApp {
         {
             let title = crate::i18n::fmt(tl!("Files for {name}"), &[("name", &action.name)]);
             let request = PickRequest::open_many("action.files").title(title).filter("PDF", &["pdf"]);
+            // free-pdf-sdk: run only while the profile still allows the Action Wizard.
+            self.next_pick_for("actions.wizard");
             self.pick_file(request, None, move |app, _, picked| {
                 let Picked::Paths(paths) = picked else { return };
                 let mut files = Vec::new();

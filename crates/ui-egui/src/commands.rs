@@ -140,15 +140,18 @@ impl PdfCraftApp {
     }
 
     /// free-pdf-sdk: whether the profile refuses one of the catalog's own commands that [`Self::run_catalog_command`]
-    /// runs: moving the rail is part of the layout a locked profile keeps, unpinning a Home tool is a preference (as
+    /// runs: moving the rail follows its command (refused in a locked layout), unpinning a Home tool is a preference (as
     /// pinning is), switching the theme too (as View > Display theme is), and Preferences on a page and a recent file
-    /// follow their commands.
+    /// follow their commands. Unpinning is also refused while the profile refuses its own id, as are All tools' Expand,
+    /// Collapse and Back, the rail's fit toggle, the Layers panel's reset and the calculation order's Back.
     fn refuses_catalog_command(&self, fired: &Fired) -> bool {
         match fired.command.id.as_str() {
-            "view.rail.left" | "view.rail.right" => self.profile.lock_layout,
-            "home.unpin_tool" => !self.profile.allows_id("app.preferences"),
+            // Moving the rail follows its command, which a locked layout refuses too.
+            id @ ("view.rail.left" | "view.rail.right") => !self.shows_command(id),
+            "home.unpin_tool" => !self.allows_unpinning_tools(),
             "app.theme" => !self.profile.allows_id("app.theme"),
-            id @ ("app.preferences" | "file.open_recent") => !self.shows_command(id),
+            id @ ("app.preferences" | "file.open_recent" | "tools.all" | "tools.expand" | "tools.collapse") => !self.shows_command(id),
+            id @ ("view.fit_toggle" | "layers.reset_visibility" | "form.calculation_order.back") => !self.shows_command(id),
             _ => false,
         }
     }
@@ -435,7 +438,11 @@ impl PdfCraftApp {
 
     fn run_file_command(&mut self, ctx: &egui::Context, id: &str, active: Option<usize>) -> Option<bool> {
         match id {
-            "file.open" => self.open_dialog(),
+            "file.open" => {
+                // free-pdf-sdk: the chosen files open only while the profile still lets files open.
+                self.next_pick_for("file.open");
+                self.open_dialog();
+            }
             "file.open_recent" => match self.recent.first().map(|r| r.path.clone()) {
                 // The palette runs commands without a submenu: open the most recent file.
                 Some(p) => self.open_recent(&p),
@@ -494,7 +501,12 @@ impl PdfCraftApp {
             "actions.distribution" => crate::actions_ui::open_wizard(self, ctx, Some("Prepare for Distribution")),
             "actions.optimize_scans" => crate::actions_ui::open_wizard(self, ctx, Some("Optimize Scanned Documents")),
             "create.blank" => self.create_blank(),
-            "create.file" => self.open_dialog(),
+            "create.file" => {
+                // free-pdf-sdk: the chosen files open only while the profile still allows Create PDF from file, which
+                // shares File ▸ Open's picker.
+                self.next_pick_for("create.file");
+                self.open_dialog();
+            }
             "create.multiple" => self.create_multiple_dialog(),
             "create.multiple_separate" => self.create_multiple_separate_dialog(),
             "create.images" => self.create_from_images_dialog(),

@@ -17,11 +17,19 @@ use crate::files::PickTarget;
 /// What runs with a pick's answer, given the context of the pass that takes it.
 type Then = Box<dyn FnOnce(&mut PdfCraftApp, &egui::Context, Picked)>;
 
+/// free-pdf-sdk: whether the profile still allows what asked for a pick: the command [`PdfCraftApp::next_pick_for`] names,
+/// or the check [`PdfCraftApp::next_pick_while`] writes out.
+type Needs = Box<dyn Fn(&PdfCraftApp) -> bool>;
+
 /// The picks asked for and not answered yet, each with the document it acts on and its
 /// continuation. Keyed by ticket, in the order they were asked (tickets grow).
 #[derive(Default)]
 pub struct Picks {
     waiting: BTreeMap<PickId, (Option<PickTarget>, Then)>,
+    /// free-pdf-sdk: what the next pick asked for on this pass needs of the profile, until it is asked.
+    next: Option<Needs>,
+    /// free-pdf-sdk: what each waiting pick needs of the profile for its answer to be used.
+    needs: BTreeMap<PickId, Needs>,
 }
 
 impl std::fmt::Debug for Picks {
@@ -46,6 +54,15 @@ impl PdfCraftApp {
     ) -> PickId {
         let id = self.host.files().pick(request);
         self.picks.waiting.insert(id, (target, Box::new(then)));
+        // free-pdf-sdk: what the code that asked said the pick needs of the profile (the command next_pick_for names, or the
+        // check next_pick_while writes out), checked again when the answer comes. It stands for a profile change while the
+        // picker is up: one the profile already fails is not kept, since whether the pick may be asked at all is for the
+        // code that asks to check.
+        if let Some(needs) = self.picks.next.take()
+            && needs(self)
+        {
+            self.picks.needs.insert(id, needs);
+        }
         id
     }
 
@@ -69,10 +86,23 @@ impl PdfCraftApp {
     /// frame finds only what was answered since the first and nothing runs twice. A continuation
     /// that asks again gets a new ticket, taken on a later pass.
     pub(crate) fn process_picks(&mut self, ctx: &egui::Context) {
+        // free-pdf-sdk: a check said for a pick that was never asked for is not left for a later one.
+        self.picks.next = None;
         let asked: Vec<PickId> = self.picks.waiting.keys().copied().collect();
         for id in asked {
             let Some(picked) = self.host.files().take_answer(id) else { continue };
             let Some((target, then)) = self.picks.waiting.remove(&id) else { continue };
+            // free-pdf-sdk: a file chosen once the profile has come to fail the check said for its pick (the command
+            // `next_pick_for` names, or what `next_pick_while` writes out) is not used, as a prompt's answer given before
+            // the profile changed is not. The user is told, and the continuation takes the answer as a cancel, as it takes
+            // a closed picker (Print's Save as PDF gives its held OK back).
+            let needs = self.picks.needs.remove(&id);
+            let picked = if matches!(picked, Picked::Paths(_) | Picked::Contents(_)) && needs.is_some_and(|allowed| !allowed(self)) {
+                self.notify(tl!("Not allowed"));
+                Picked::Cancelled
+            } else {
+                picked
+            };
             if let Picked::Unavailable(cause) = &picked {
                 self.notify_fmt("Couldn't show the file picker: {e}", &[("e", cause.as_str())]);
             }
@@ -91,5 +121,25 @@ impl PdfCraftApp {
     /// A picker is on screen or waiting: opens and full-screen prompts hold back meanwhile.
     pub(crate) fn picks_pending(&self) -> bool {
         !self.picks.waiting.is_empty() || self.host.files().pick_pending()
+    }
+
+    /// free-pdf-sdk: the next pick asked for on this pass is the command `id`'s: its answer is used only while the
+    /// profile still allows that command ([`Self::shows_command`]), since a picker stays on screen while a host may
+    /// change the profile. Said just before the pick is asked for.
+    pub(crate) fn next_pick_for(&mut self, id: &'static str) {
+        self.next_pick_while(move |app| app.shows_command(id));
+    }
+
+    /// free-pdf-sdk: [`Self::next_pick_for`] with the check written out, for a pick that answers to more than a command
+    /// id: the feature it writes under, the way of signing chosen, or what a panel offers.
+    pub(crate) fn next_pick_while(&mut self, allowed: impl Fn(&PdfCraftApp) -> bool + 'static) {
+        self.picks.next = Some(Box::new(allowed));
+    }
+
+    /// free-pdf-sdk: forgets the check said for a pick that is not asked for after all (`write_files_then` refusing a
+    /// file name).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn forget_next_pick(&mut self) {
+        self.picks.next = None;
     }
 }

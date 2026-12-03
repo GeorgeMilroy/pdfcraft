@@ -84,6 +84,23 @@ fn picker_request(purpose: FilePurpose, multiple: bool) -> PickRequest {
     }
 }
 
+/// free-pdf-sdk: whether the profile still allows what asked for a pick for `purpose`: its command, or for a font the
+/// text editing that loads it. A word list only fills in Find text and redact's search, and the signing tools ask with
+/// their own requests.
+fn purpose_allowed(app: &PdfCraftApp, purpose: FilePurpose) -> bool {
+    let offers = |id| crate::panels::offers(&app.profile, id);
+    match purpose {
+        FilePurpose::TextFont { .. } => offers("edit.edit_text") || offers("edit.text"),
+        FilePurpose::Combine => app.shows_command("page.combine"),
+        FilePurpose::InsertPages => app.shows_command("page.insert"),
+        FilePurpose::ReplacePages => app.shows_command("page.replace"),
+        FilePurpose::Ocr => app.shows_command("ocr.recognize_batch"),
+        FilePurpose::CreateMultiple => app.shows_command("create.multiple"),
+        FilePurpose::CreateMultipleSeparate => app.shows_command("create.multiple_separate"),
+        FilePurpose::RedactWords | FilePurpose::DigitalId | FilePurpose::SignGraphic | FilePurpose::SignedCopy => true,
+    }
+}
+
 /// The document a pick edits, as it was when the picker opened. Page positions captured then
 /// are only valid while it is unchanged, and the pick acts on the active document; so a pick
 /// that arrives after the document was edited, or stopped being the active one, is refused
@@ -200,6 +217,8 @@ impl PdfCraftApp {
         // The document to edit is the one active now, not whichever is active when the pick is
         // answered (#167).
         let target = purpose.edits_active_document().then(|| self.pick_target(self.active_ids().map(|(_, id)| id))).flatten();
+        // free-pdf-sdk: what is picked is used only while the profile still allows what asked for it.
+        self.next_pick_while(move |app| purpose_allowed(app, purpose));
         self.pick_file(picker_request(purpose, multiple), target, move |app, ctx, picked| app.use_picked(ctx, purpose, picked));
     }
 
@@ -286,6 +305,9 @@ impl PdfCraftApp {
     where
         I: IntoIterator<Item = Result<(String, Vec<u8>), (String, String)>> + 'static,
     {
+        // free-pdf-sdk: made only while the profile still allows Create separate PDFs.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.next_pick_for("create.multiple_separate");
         #[cfg(not(target_arch = "wasm32"))]
         self.pick_file(PickRequest::folder("export.separate").title(tl!("Choose a folder for the exported files")), None, move |app, _, picked| {
             if let Some(dir) = picked.first_path() {
@@ -539,6 +561,9 @@ impl PdfCraftApp {
                     app.notify_tr("The pages were extracted but not deleted, because the document changed while you were choosing a folder.");
                 }
             };
+            // free-pdf-sdk: written (and the pages deleted) only while the profile still allows Extract pages.
+            #[cfg(not(target_arch = "wasm32"))]
+            self.next_pick_for("page.extract");
             #[cfg(not(target_arch = "wasm32"))]
             self.write_files_then(named, tl!("Choose a folder for the extracted pages"), delete);
             // The web has no folder to ask for: the files download now, and the pages go with them.
@@ -594,6 +619,8 @@ impl PdfCraftApp {
         after: impl FnOnce(&mut Self, &egui::Context) + 'static,
     ) {
         if !self.plain_file_names(&named) {
+            // free-pdf-sdk: no folder is asked for, so the check said for its pick goes too.
+            self.forget_next_pick();
             return;
         }
         {
@@ -707,6 +734,9 @@ impl PdfCraftApp {
                 (unique, bytes)
             })
             .collect();
+        // free-pdf-sdk: written only while the profile still allows Split document.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.next_pick_for("page.split");
         self.write_files(&named, "Choose a folder for the split files");
     }
 
@@ -801,6 +831,9 @@ impl PdfCraftApp {
         }
         let request = PickRequest::open("import.data").title(tl!("Import data")).filter(tl!("Comment and form data"), &extensions);
         let target = self.pick_target(self.active_ids().map(|(_, id)| id));
+        // free-pdf-sdk: imported only while the profile still allows the command that asked (Import comments, or Import
+        // form data).
+        self.next_pick_for(if pdf { "comment.import" } else { "form.import_data" });
         self.pick_file(request, target, |app, ctx, picked| match app.read_picked(picked) {
             Ok(files) => {
                 for (name, bytes) in files {
@@ -831,6 +864,9 @@ impl PdfCraftApp {
         if let Some(folder) = folder {
             request = request.default_directory(folder);
         }
+        // free-pdf-sdk: written only while the profile still allows this export, whose command is named after its
+        // extension (`export.docx`, `export.pptx`, `export.html`, `export.rtf`).
+        self.next_pick_while(move |app| app.shows_command(&format!("export.{ext}")));
         self.pick_file(request, None, move |app, _, picked| {
             let Some(path) = picked.first_path() else { return };
             match app.host.files().write(&path, &bytes, WriteIntent::SaveAs) {
@@ -846,6 +882,8 @@ impl PdfCraftApp {
         let request = PickRequest::open_many("merge.data")
             .title(tl!("Select data files to merge"))
             .filter(tl!("Form data and PDF forms"), &["fdf", "xfdf", "pdf"]);
+        // free-pdf-sdk: merged only while the profile still allows merging data files.
+        self.next_pick_for("form.merge_data");
         self.pick_file(request, None, |app, _, picked| match app.read_picked(picked) {
             // Asks where to save: a second picker, now that the first one has closed.
             Ok(files) if !files.is_empty() => app.merge_data_files(files),
@@ -862,6 +900,8 @@ impl PdfCraftApp {
         };
         let count = files.len();
         let request = PickRequest::save("export.data").title(tl!("Save the spreadsheet")).filter("CSV", &["csv"]).file_name("report.csv");
+        // free-pdf-sdk: written only while the profile still allows merging data files.
+        self.next_pick_for("form.merge_data");
         self.pick_file(request, None, move |app, _, picked| {
             let Some(path) = picked.first_path() else { return };
             match app.host.files().write(&path, csv.as_bytes(), WriteIntent::SaveAs) {
@@ -903,6 +943,9 @@ impl PdfCraftApp {
         if let Some(folder) = folder {
             request = request.default_directory(folder);
         }
+        // free-pdf-sdk: written only while the profile still allows the command that asked (Export comments, or Export
+        // form data).
+        self.next_pick_for(if comments { "comment.export" } else { "form.export_data" });
         self.pick_file(request, None, move |app, ctx, picked| {
             let Some(path) = picked.first_path() else { return };
             // Include what was typed while the save panel was open (#166).

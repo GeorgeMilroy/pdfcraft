@@ -148,6 +148,9 @@ const EDIT: &[&str] = &[
     SEP,
     "app.preferences",
 ];
+/// free-pdf-sdk: Prepare a form's Import data and Export data, which Edit lists after Clear form while that group
+/// doesn't show (`PdfCraftApp::menu_bar`).
+const FORM_DATA: &[&str] = &["form.import_data", "form.export_data"];
 const ZOOM: &[&str] = &[ACTUAL_SIZE, PAGE_LEVEL, FIT_WIDTH, FIT_HEIGHT, "view.fit_visible", SEP, ZOOM_IN, ZOOM_OUT, SEP, "view.marquee_zoom"];
 const NAVIGATION: &[&str] = &["view.focus_page_input", SEP, "view.previous_view", "view.next_view"];
 const DISPLAY: &[&str] = &[
@@ -365,9 +368,19 @@ impl PdfCraftApp {
             }
             nodes
         };
+        // free-pdf-sdk: Import and Export form data are tools of Prepare a form only, which View ▸ Tools and the palette
+        // list where that group shows. Where it doesn't, as for a profile that fills forms without designing them, Edit
+        // lists them after Clear form, each as the profile allows.
+        let mut edit_ids: Vec<&'static str> = Vec::new();
+        for &id in EDIT {
+            edit_ids.push(id);
+            if id == "form.clear" && !self.shows_tool_group("form") {
+                edit_ids.extend_from_slice(FORM_DATA);
+            }
+        }
         // Edit ▸ Pages follows Select All.
         let mut edit = Vec::new();
-        for node in list(EDIT, &mut used) {
+        for node in list(edit_ids.as_slice(), &mut used) {
             let select_all = matches!(&node, Node::Item(it) if it.command.id == SELECT_ALL);
             edit.push(node);
             if select_all {

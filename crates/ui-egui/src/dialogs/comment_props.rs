@@ -336,6 +336,8 @@ impl PdfCraftApp {
             return;
         }
         let target = self.pick_target(self.active_ids().map(|(_, id)| id));
+        // free-pdf-sdk: attached only while the profile still allows file attachment comments, as at the start.
+        self.next_pick_for("comment.attach");
         self.pick_file(PickRequest::open("attach").title(tl!("Attach a file")), target, move |app, ctx, picked| match picked {
             Picked::Paths(paths) => {
                 let Some(p) = paths.into_iter().next() else { return };

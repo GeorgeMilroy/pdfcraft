@@ -41,6 +41,8 @@ impl PdfCraftApp {
         self.startup_superseded = true;
         let request = craft::host::PickRequest::open("open").title(tl!(spec.label).trim_end_matches('…'));
         let command = spec.id;
+        // free-pdf-sdk: the file opens only while the profile still lets files open (File ▸ Open).
+        self.next_pick_for("file.open");
         self.pick_file(request, None, move |app, ctx, picked| app.open_picked_then(ctx, picked, command));
     }
 
@@ -144,6 +146,9 @@ impl PdfCraftApp {
         } else if let Some(on) = self.js_held.take() {
             self.session.set_javascript(on);
         }
+        // A script adds or shows a page from a template only while the profile allows page changes, as every other way
+        // to add, show or remove pages needs them.
+        self.session.set_script_pages(self.profile.allows_feature(features::Feature::Pages));
         let (find, organize) = (self.profile.allows_id("edit.find"), self.shows_command("page.organize"));
         for view in &mut self.views {
             if !find {
@@ -163,6 +168,10 @@ impl PdfCraftApp {
         if self.palette_open && !self.shows_command("view.palette") {
             self.palette_open = false;
         }
+        // The expanded All tools view is put away with its command (`tools.expand`), as the palette is.
+        if self.all_tools_full && !self.shows_command("tools.expand") {
+            self.all_tools_full = false;
+        }
         if let Some(ctx) = ctx
             && self.combine_tab.open
             && !self.profile.allows_id("page.combine")
@@ -177,6 +186,8 @@ impl PdfCraftApp {
     /// comment's properties, recovery) is not listed: it is gated where it opens.
     fn close_refused_dialogs(&mut self) {
         use craft::ui::dialog::StackDialog as _;
+        // Rename (of a tab's file) answers to no command: it needs the app feature, as the tab menu's Rename… row does.
+        self.close_refused_rename();
         let refused = |commands: &[&str]| !commands.is_empty() && !commands.iter().any(|id| self.profile.allows_id(id));
         let typed = [
             (self.dialogs.get::<crate::dialogs::protect::ProtectDialog>().map(|d| d.id()), &["protect.password"][..]),
@@ -194,6 +205,7 @@ impl PdfCraftApp {
             (self.prompts.revert, &["file.revert"]),
             (self.prompts.apply_redactions, &["redact.apply"]),
             (self.prompts.sanitize, &["redact.sanitize"]),
+            (self.prompts.delete_pages, &["page.delete"]),
         ];
         let keyed = self.dialogs.open_dialogs().into_iter().filter_map(|d| Some((d.id, keyed_dialog_commands(d.key.as_deref()?))));
         let close: Vec<_> =
@@ -255,6 +267,8 @@ impl PdfCraftApp {
                 "view.palette" => self.profile.shows_part(profile::parts::SEARCH),
                 "page.organize" => self.profile.allows_feature(features::Feature::Pages),
                 "ui.dock.reset" => !self.profile.lock_layout,
+                // The navigation rail's side is part of the layout a locked profile keeps.
+                "view.rail.left" | "view.rail.right" => !self.profile.lock_layout,
                 "view.tools_pane" => self.profile.shows_part(profile::parts::TOOLS_PANEL),
                 _ => true,
             }

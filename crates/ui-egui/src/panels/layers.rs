@@ -136,5 +136,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
 /// The rows of the Layers panel's menu: Reset to Initial Visibility while the document has layers.
 pub(crate) fn menu_rows(app: &PdfCraftApp) -> Vec<PanelRow> {
     let has_layers = app.active_ids().and_then(|(_, id)| app.session.get(id)).is_some_and(|d| !d.info.layers.is_empty());
-    if has_layers { vec![PanelRow::Command(CommandRef::new("layers.reset_visibility"))] } else { Vec::new() }
+    // free-pdf-sdk: while the profile offers it too, as the Bookmarks panel's rows are offered.
+    let offered = super::offers(&app.profile, "layers.reset_visibility");
+    if has_layers && offered { vec![PanelRow::Command(CommandRef::new("layers.reset_visibility"))] } else { Vec::new() }
 }

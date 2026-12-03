@@ -724,9 +724,21 @@ impl PdfCraftApp {
         }
     }
 
+    /// free-pdf-sdk: whether the profile allows unpinning a tool from Home: a preference, as pinning is, and a command
+    /// of its own (`home.unpin_tool`). Home's tile, the command, the Tools panel's pin and the Pin tools dialog all
+    /// follow it.
+    pub(crate) fn allows_unpinning_tools(&self) -> bool {
+        self.profile.allows_id("app.preferences") && self.shows_command("home.unpin_tool")
+    }
+
     /// Toggle a tool group's pinned state on Home. Returns whether it is now pinned.
     pub fn toggle_pin_tool(&mut self, id: &str) -> bool {
         if self.is_tool_pinned(id) {
+            // free-pdf-sdk: a pinned tool stays pinned while the profile refuses unpinning: the Tools panel's pin and
+            // the Pin tools dialog's button both come here.
+            if !self.allows_unpinning_tools() {
+                return true;
+            }
             self.unpin_tool(id);
             false
         } else {

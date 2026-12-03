@@ -131,3 +131,22 @@ fn a_script_run_for_a_field_that_is_no_button_may_not_change_the_pages() {
     }
     assert_eq!(s.get(id).unwrap().can_undo(), None, "nothing was changed");
 }
+
+/// free-pdf-sdk: with scripts' page changes off (a viewer whose profile refuses page changes), a script run with no
+/// target, as the console's and a document's are, neither shows a template nor adds a page from one: it says so once
+/// and leaves nothing for the viewer and nothing to undo. On again, as pdfcraft ships, a script shows the page.
+#[test]
+fn a_script_changes_no_pages_while_script_pages_are_off() {
+    let (mut s, id) = open();
+    assert!(s.script_pages(), "on by default");
+    s.set_script_pages(false);
+    let o = s.run_javascript(id, "getTemplate('More').hidden = false; this.spawnPageFromTemplate('More', 1, false, false);", None).unwrap();
+    assert_eq!(pages(&s, id), 1);
+    let said = o.console.iter().filter(|l| l.contains("doesn't allow page changes")).count();
+    assert_eq!(said, 1, "said once: {:?}", o.console);
+    assert!(o.requests.is_empty(), "nothing is left for the viewer: {:?}", o.requests);
+    assert_eq!(s.get(id).unwrap().can_undo(), None, "nothing was changed");
+    s.set_script_pages(true);
+    s.run_javascript(id, "getTemplate('More').hidden = false;", None).unwrap();
+    assert_eq!(pages(&s, id), 2, "the template's page is shown");
+}

@@ -176,6 +176,8 @@ impl PdfCraftApp {
         let request = PickRequest::open_many("create.images")
             .title(tl!("Choose images"))
             .filter(tl!("Images"), &["png", "jpg", "jpeg", "tif", "tiff", "gif", "bmp", "jp2", "j2k", "jpx"]);
+        // free-pdf-sdk: made only while the profile still allows Create PDF from images.
+        self.next_pick_for("create.images");
         self.pick_file(request, None, move |app, ctx, picked| {
             let images = match picked {
                 // The browser hands over the bytes with the names.
@@ -272,6 +274,8 @@ impl PdfCraftApp {
         }
         // With the target, a document closed, switched from or edited meanwhile isn't compressed.
         let target = self.pick_target(Some(id));
+        // free-pdf-sdk: compressed only while the profile still allows Reduce file size.
+        self.next_pick_for("optimize.reduce");
         self.pick_file(request, target, move |app, ctx, picked| {
             if let Some(path) = picked.paths().into_iter().next() {
                 app.run_optimize(ctx, id, Reduce, &settings, &[], Some(path.to_string_lossy().into_owned()));
@@ -289,7 +293,10 @@ impl PdfCraftApp {
         result: Result<(Arc<Vec<u8>>, String), pdfcraft_engine::EditError>,
         destination: Option<String>,
     ) {
-        if !self.profile.allows_feature(crate::features::Feature::Download) {
+        // free-pdf-sdk: and while the profile still allows the command that makes the copy (`optimize_command`): one it has
+        // come to refuse while the copy was made writes nothing, as at the start.
+        let command = optimize_command(kind);
+        if !self.profile.allows_feature(crate::features::Feature::Download) || !self.shows_command(command) {
             return;
         }
         let Some(doc) = self.session.get(id) else { return };
@@ -327,15 +334,18 @@ impl PdfCraftApp {
             }
         };
         match destination {
-            Some(path) => self.write_optimized(path, name, folder, bytes, saved),
-            None => self.ask_where_to_save_optimized(name, folder, bytes, saved),
+            Some(path) => self.write_optimized(command, path, name, folder, bytes, saved),
+            None => self.ask_where_to_save_optimized(command, name, folder, bytes, saved),
         }
     }
 
     /// Write an optimized copy to `path`. The copy can have taken minutes: a place that has gone bad since doesn't
     /// lose it, so a failed write asks again.
+    ///
+    /// free-pdf-sdk: `command` made the copy (`optimize_command`), for the question asked again.
     fn write_optimized(
         &mut self,
+        command: &'static str,
         path: String,
         name: String,
         folder: Option<PathBuf>,
@@ -346,15 +356,18 @@ impl PdfCraftApp {
             Ok(_) => saved(self, path),
             Err(e) => {
                 self.notify_fmt("Couldn't write {path}: {e}", &[("path", &path), ("e", &e.to_string())]);
-                self.ask_where_to_save_optimized(name, folder, bytes, saved);
+                self.ask_where_to_save_optimized(command, name, folder, bytes, saved);
             }
         }
     }
 
     /// Ask where an optimized copy goes and write it there, asking again until it is written or
     /// the question is cancelled.
+    ///
+    /// free-pdf-sdk: `command` made the copy (`optimize_command`): the answer is used only while the profile allows it.
     fn ask_where_to_save_optimized(
         &mut self,
+        command: &'static str,
         name: String,
         folder: Option<PathBuf>,
         bytes: Arc<Vec<u8>>,
@@ -364,9 +377,12 @@ impl PdfCraftApp {
         if let Some(folder) = &folder {
             request = request.default_directory(folder.clone());
         }
+        // free-pdf-sdk: written only while the profile still allows saving copies (Download) and the command that made
+        // the copy, as save_optimized asks.
+        self.next_pick_while(move |app| app.profile.allows_feature(crate::features::Feature::Download) && app.shows_command(command));
         self.pick_file(request, None, move |app, _, picked| {
             if let Some(path) = picked.paths().into_iter().next() {
-                app.write_optimized(path.to_string_lossy().into_owned(), name, folder, bytes, saved);
+                app.write_optimized(command, path.to_string_lossy().into_owned(), name, folder, bytes, saved);
             }
         });
     }
@@ -375,6 +391,14 @@ impl PdfCraftApp {
 /// The suggested name of an optimized copy of `document` ("notes (reduced).pdf").
 fn optimized_name(document: &str, kind: crate::optimize_ui::OptimizeKind) -> String {
     format!("{} ({}).pdf", stem(document), kind.suffix())
+}
+
+/// free-pdf-sdk: the command that makes an optimized copy of `kind`.
+fn optimize_command(kind: crate::optimize_ui::OptimizeKind) -> &'static str {
+    match kind {
+        crate::optimize_ui::OptimizeKind::Reduce => "optimize.reduce",
+        crate::optimize_ui::OptimizeKind::Advanced => "optimize.advanced",
+    }
 }
 
 #[cfg(test)]
@@ -583,5 +607,49 @@ mod tests {
         h.run_steps(2);
         assert_eq!(files.requests().len(), 1, "no second question");
         h.get_by_role_and_label(egui::accesskit::Role::Status, "Optimization is already running");
+    }
+
+    /// free-pdf-sdk: the default profile hiding `id`.
+    fn hiding(id: &str) -> crate::profile::UiProfile {
+        crate::profile::UiProfile { hidden: [id.to_owned()].into_iter().collect(), ..Default::default() }
+    }
+
+    /// free-pdf-sdk: Optimize PDF's copy is written where its Save picker says only while the profile still allows
+    /// Optimize PDF: answered once the profile hides it, though Download, the feature it writes under, stays on, the copy
+    /// is not written and the user is told; with another command hidden instead, it is written. A copy made while the
+    /// profile comes to hide its command isn't asked for.
+    #[test]
+    fn an_optimized_copy_is_written_only_while_the_profile_allows_its_command() {
+        let settings = pdfcraft_engine::optimize::Settings::default();
+        let advanced = crate::optimize_ui::OptimizeKind::Advanced;
+        for (hidden, written) in [("optimize.advanced", false), ("optimize.reduce", true)] {
+            let files = Arc::new(ScriptedFiles::held());
+            let jobs = Arc::new(ManualJobs::new());
+            let mut h = reducing(files.clone(), jobs.clone(), text_pdf("Minutes of the harbour board"));
+            let ctx_h = h.ctx.clone();
+            h.state_mut().start_optimize(&ctx_h, advanced, &settings, &[]);
+            h.run_steps(2);
+            jobs.run_all();
+            h.run_steps(3);
+            assert_eq!(files.open(), 1, "Optimize PDF asks where its copy goes");
+            h.state_mut().set_profile(hiding(hidden));
+            assert!(files.answer(Picked::Paths(vec![PathBuf::from("notes (optimized).pdf")])).is_some());
+            h.run_steps(3);
+            assert_eq!(files.written().len(), usize::from(written), "with {hidden} hidden");
+            if !written {
+                assert_eq!(h.state().last_notice.as_deref(), Some("Not allowed"), "and the user is told");
+            }
+        }
+        let files = Arc::new(ScriptedFiles::held());
+        let jobs = Arc::new(ManualJobs::new());
+        let mut h = reducing(files.clone(), jobs.clone(), text_pdf("Minutes of the harbour board"));
+        let ctx_h = h.ctx.clone();
+        h.state_mut().start_optimize(&ctx_h, advanced, &settings, &[]);
+        h.run_steps(2);
+        h.state_mut().set_profile(hiding("optimize.advanced"));
+        jobs.run_all();
+        h.run_steps(3);
+        assert!(files.requests().is_empty(), "no question for a copy made while the profile came to hide its command");
+        assert!(files.written().is_empty());
     }
 }

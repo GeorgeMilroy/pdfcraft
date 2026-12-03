@@ -729,6 +729,8 @@ impl PdfCraftApp {
         match self.ocr_draft.output_folder.clone() {
             Some(d) => self.ocr_files_into(ctx, files, settings, d.into()),
             None => {
+                // free-pdf-sdk: recognized only while the profile still allows Recognize text in multiple files.
+                self.next_pick_for("ocr.recognize_batch");
                 self.pick_first(output_folder_request(), None, move |app, ctx, dir| app.ocr_files_into(ctx, files, settings, dir));
             }
         }

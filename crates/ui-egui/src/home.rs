@@ -154,6 +154,9 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     // A recent file opens like any other: it needs File ▸ Open too.
     let recent = app.profile.allows_id("file.open_recent") && open_file;
     let pin_tools = app.profile.allows_id("app.preferences");
+    // free-pdf-sdk: unpinning a tile is a command of its own as well (`home.unpin_tool`), by the rule every way to
+    // unpin follows.
+    let unpin = app.allows_unpinning_tools();
     let pinnable = catalog::TOOL_GROUPS.iter().any(|g| app.shows_tool_group(g.id));
     #[cfg(not(target_arch = "wasm32"))]
     let pin_folders = app.profile.allows_id("file.pin_folder") && open_file;
@@ -232,8 +235,8 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                     if pinned_tools.is_empty() {
                         let _ = Notice::new(Tone::Neutral, tl!("Pin your favorite tools here for quick access.").to_string()).show(ui);
                     } else {
-                        // free-pdf-sdk: unpinning is a preference too.
-                        tool_grid(ui, tl!("Pinned Tools"), &pinned_tools, pin_tools, &asked);
+                        // free-pdf-sdk: unpinning is a preference too, and a command of its own.
+                        tool_grid(ui, tl!("Pinned Tools"), &pinned_tools, unpin, &asked);
                     }
                 });
         })
@@ -255,7 +258,11 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
 
     for action in actions {
         match action {
-            StartAction::Open if open_file => app.open_dialog(),
+            StartAction::Open if open_file => {
+                // free-pdf-sdk: the chosen files open only while the profile still lets files open, as `open_file` asks.
+                app.next_pick_for("file.open");
+                app.open_dialog();
+            }
             StartAction::OpenRecent(path) if recent => app.open_recent(&path.to_string_lossy()),
             StartAction::OpenPinnedFile(path) if open_file => app.open_recent(&path.to_string_lossy()),
             StartAction::RemoveRecent(path) => {
@@ -279,9 +286,15 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             Asked::Select(id) => {
                 app.select_tool(ui.ctx(), id);
             }
-            Asked::Open if open_file => app.open_dialog(),
+            Asked::Open if open_file => {
+                // free-pdf-sdk: the chosen files open only while the profile still lets files open, as `open_file` asks.
+                app.next_pick_for("file.open");
+                app.open_dialog();
+            }
             Asked::Open => {}
-            Asked::Unpin(id) => app.unpin_tool(id),
+            // free-pdf-sdk: only while the profile allows unpinning (`unpin`), as the tile's action shows.
+            Asked::Unpin(id) if unpin => app.unpin_tool(id),
+            Asked::Unpin(_) => {}
             // PLAN: assumed `PdfCraftApp::open_pin_tools(&mut self)` (pdf-dialogs-w9).
             Asked::PinTools => app.open_pin_tools(),
             Asked::CloseCommunityCard => app.community_card_closed = true,

@@ -124,6 +124,9 @@ fn build_strip_entries(app: &mut PdfCraftApp, ui: &egui::Ui, place: Place) -> (V
                 let group_label = if title.is_empty() { tl!("Tab group").to_string() } else { title.to_string() };
                 let tip = if g.collapsed {
                     crate::i18n::fmt(tl!("{name}: Click to expand"), &[("name", &group_label)])
+                } else if !app.profile.allows_feature(crate::features::Feature::App) {
+                    // free-pdf-sdk: without the app feature a right click edits nothing, so the tip is the group's name.
+                    group_label.clone()
                 } else {
                     crate::i18n::fmt(tl!("{name}: Click to collapse, right-click to edit"), &[("name", &group_label)])
                 };
@@ -348,8 +351,10 @@ fn handle_strip_output(app: &mut PdfCraftApp, ui: &egui::Ui, place: Place, entri
                     .and_then(|i| app.views.get(i))
                     .map(|v| v.id)
                     .filter(|id| app.session.get(*id).is_some_and(|d| d.path.is_some()));
+                // free-pdf-sdk: a double click or Enter renames only where the profile allows it, as the tab menu's Rename… row does.
                 if let Some(id) = saved
                     && cfg!(not(target_arch = "wasm32"))
+                    && app.allows_rename()
                 {
                     app.start_rename(ui.ctx(), id);
                 }
@@ -411,7 +416,10 @@ fn handle_strip_output(app: &mut PdfCraftApp, ui: &egui::Ui, place: Place, entri
             }
             StripTab::Group(gid) => {
                 app.panes.tab_menu = None;
-                if let Some(g) = app.group(gid) {
+                // free-pdf-sdk: editing a group arranges tabs, which needs the app feature, as the tab menu's group rows do.
+                if let Some(g) = app.group(gid)
+                    && app.profile.allows_feature(crate::features::Feature::App)
+                {
                     app.group_title_draft = g.title.clone();
                     app.editing_group = Some(gid);
                 }
@@ -432,6 +440,12 @@ fn show_group_editor(
     group_rects: &[(TabGroupId, egui::Rect)],
 ) {
     let Some(gid) = app.editing_group else { return };
+    // free-pdf-sdk: the editor arranges tabs (the group's name and colour, Ungroup), which needs the app feature. Without
+    // it the editor is put away, also one left open when the profile changed.
+    if !app.profile.allows_feature(crate::features::Feature::App) {
+        app.editing_group = None;
+        return;
+    }
     if app.group(gid).is_none() || !seen_groups.contains(&gid) {
         return;
     }

@@ -41,6 +41,9 @@ pub struct Session {
     pub(crate) captions: Arc<StatusCaptions>,
     /// Preferences ▸ JavaScript ▸ Enable Acrobat JavaScript, inverted (on by default).
     pub(crate) js_off: bool,
+    /// free-pdf-sdk: scripts may not add or show pages from templates, inverted like `js_off` (they may by default,
+    /// as pdfcraft ships); see [`Session::set_script_pages`].
+    pub(crate) script_pages_off: bool,
     /// Preferences ▸ Date format, when not the default (see [`dates`]).
     pub(crate) date_format: Option<String>,
     /// Preferences ▸ Date format ▸ Language, when not following the interface language.

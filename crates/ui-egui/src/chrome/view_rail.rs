@@ -37,7 +37,11 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui) {
     let shows = |id: &str| app.shows_command(id);
     let (previous_view, next_view) = (navigation && shows("view.previous_view"), navigation && shows("view.next_view"));
     let display_rows: Vec<&str> = DISPLAY_ROWS.into_iter().filter(|id| shows(id)).collect();
-    let rail_move = !app.profile.lock_layout;
+    // free-pdf-sdk: the fit toggle is a command of its own (`view.fit_toggle`), shown while the profile allows it.
+    let fit_toggle = shows("view.fit_toggle");
+    // free-pdf-sdk: the dock side button moves the rail to the other side: shown while the profile lets the rail move
+    // there (its command shown, which a locked layout refuses).
+    let rail_move = crate::side_panels::rail_moves_to(app, if rail_on_right { DockSide::Start } else { DockSide::End });
     let Some(view) = app.views.get_mut(index) else { return };
     let current = view.current();
     // Without a current page there is nothing to view or zoom.
@@ -72,7 +76,7 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui) {
     }
 
     if zoom_controls {
-        zoom_cluster(ui, view, page_size, field_size, &display_rows);
+        zoom_cluster(ui, view, page_size, field_size, &display_rows, fit_toggle);
     }
 
     if !rail_move {
@@ -131,7 +135,7 @@ fn page_box(ui: &mut Ui, view: &mut crate::DocView, labels: &[String], field_siz
 }
 
 /// Zoom, fit, rotation and the Page display menu.
-fn zoom_cluster(ui: &mut Ui, view: &mut crate::DocView, page_size: Size, field_size: egui::Vec2, display_rows: &[&str]) {
+fn zoom_cluster(ui: &mut Ui, view: &mut crate::DocView, page_size: Size, field_size: egui::Vec2, display_rows: &[&str], fit_toggle: bool) {
     // The percent suffix and three digits need the rail's full width, not an icon button's width.
     let zoom_size = egui::vec2(ui.available_width(), field_size.y);
     let (zoom_rect, _) = ui.allocate_exact_size(zoom_size, egui::Sense::hover());
@@ -142,7 +146,10 @@ fn zoom_cluster(ui: &mut Ui, view: &mut crate::DocView, page_size: Size, field_s
 
     IconButton::command(IconId::new("zoom_in"), "view.zoom.in").show(ui);
     IconButton::command(IconId::new("zoom_out"), "view.zoom.out").show(ui);
-    IconButton::command(IconId::new("maximize_2"), "view.fit_toggle").show(ui);
+    // free-pdf-sdk: the fit toggle only while the profile allows its command (`fit_toggle`).
+    if fit_toggle {
+        IconButton::command(IconId::new("maximize_2"), "view.fit_toggle").show(ui);
+    }
     IconButton::command(IconId::new("rotate_cw"), "view.rotate.cw").show(ui);
 
     // The rows' marks come from the commands' checked state (the catalog), not from here.

@@ -277,6 +277,9 @@ impl PdfCraftApp {
             return;
         }
         let name = format!("{}.cer", craft::docpath::names::safe_file_name(&c.display_name(), "attachment"));
+        // free-pdf-sdk: written only while the profile still allows digital signatures, as at the start.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.next_pick_while(|app| app.profile.allows_feature(Feature::DigitalSignatures));
         self.write_files(&[(name, std::sync::Arc::new(certificate_pem(c).into_bytes()))], "Export certificate");
     }
 
@@ -577,6 +580,10 @@ impl PdfCraftApp {
             request = request.default_directory(parent);
         }
         let target = self.pick_target(Some(doc_id));
+        // free-pdf-sdk: signed and saved only while the profile still allows this way of signing, as `start_signing`
+        // asks.
+        let command = if d.certify.is_some() { "sign.certify" } else { "sign.digital" };
+        self.next_pick_while(move |app| app.profile.allows_feature(Feature::DigitalSignatures) && app.profile.allows_id(command));
         self.pick_first(request, target, move |app: &mut Self, ctx: &egui::Context, path: PathBuf| {
             if let Err(e) = sign_and_save(app, ctx, path)
                 && !e.is_empty()

@@ -1426,6 +1426,8 @@ fn save_editable(app: &mut PdfCraftApp, bytes: Arc<Vec<u8>>, name: String, doc: 
     #[cfg(not(target_arch = "wasm32"))]
     {
         let request = craft::host::PickRequest::save("export").filter("PDF", &["pdf"]).file_name(name.clone());
+        // free-pdf-sdk: written only while the profile still allows recognizing text (Ocr), whose review this is.
+        app.next_pick_while(|app| app.profile.allows_feature(crate::features::Feature::Ocr));
         app.pick_file(request, None, move |app, _, picked| {
             // A cancelled or unavailable picker leaves the review as it was.
             let Some(picked) = picked.first_path() else { return };

@@ -507,6 +507,8 @@ impl PdfCraftApp {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let target = self.pick_target(self.active_ids().map(|(_, id)| id));
+            // free-pdf-sdk: attached only while the profile still allows Attach a file.
+            self.next_pick_for("edit.attach");
             self.pick_first(PickRequest::open("attachment").title(tl!("Attach a file").to_string()), target, |app, ctx, path| {
                 app.attach_file(ctx, &path)
             });
@@ -574,6 +576,13 @@ impl PdfCraftApp {
                 }
             }
             (Ok(bytes), _) => {
+                // free-pdf-sdk: written only while the profile still offers what was asked for (Save attachment…, or Open
+                // in a new tab for a file that isn't a PDF), as when it was asked.
+                #[cfg(not(target_arch = "wasm32"))]
+                self.next_pick_while(move |app| {
+                    let (save_on, open_on) = crate::comments::attachment_offers(&app.profile);
+                    if open { open_on } else { save_on }
+                });
                 #[cfg(not(target_arch = "wasm32"))]
                 self.pick_first(PickRequest::save("attachment").file_name(safe_file_name(&att.name, "attachment")), None, move |app, _, path| {
                     match app.host.files().write(&path, &bytes, craft::host::WriteIntent::SaveAs) {

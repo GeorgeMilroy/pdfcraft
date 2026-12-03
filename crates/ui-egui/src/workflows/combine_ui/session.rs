@@ -452,6 +452,8 @@ impl PdfCraftApp {
         {
             let title = if recursive { tl!("Add folder and subfolders") } else { tl!("Add folder") };
 
+            // free-pdf-sdk: added only while the profile still allows Combine files.
+            self.next_pick_for("page.combine");
             self.pick_first(PickRequest::folder("combine.folder").title(title), None, move |app, ctx, dir| {
                 app.add_folder_to_combine(ctx, &dir, recursive)
             });

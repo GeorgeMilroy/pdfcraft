@@ -353,6 +353,16 @@ fn mode_table<'a>() -> Table<'a, Mode> {
     ]
 }
 
+/// free-pdf-sdk: the display themes as View ▸ Display theme names them (`view.theme.*`), for the row a white-label brand
+/// gets in place of the framework's Appearance page (`Prefs::custom_page`).
+fn theme_table<'a>() -> Table<'a, craft::theme::ModeChoice> {
+    vec![
+        (craft::theme::ModeChoice::System, "system", tl!("Use system setting")),
+        (craft::theme::ModeChoice::Light, "light", tl!("Light gray")),
+        (craft::theme::ModeChoice::Dark, "dark", tl!("Dark gray")),
+    ]
+}
+
 fn layout_table<'a>() -> Table<'a, PageDisplay> {
     vec![(PageDisplay::Single, "single", tl!("Single page")), (PageDisplay::TwoUp, "two-up", tl!("Two-page view"))]
 }
@@ -453,6 +463,13 @@ impl PreferencesModel for Prefs<'_> {
             ("general.title_bar", PrefValue::Bool(v)) => d.system_title_bar = v,
             ("appearance.edge_shadows", PrefValue::Bool(v)) => d.show_page_edge_shadows = v,
             ("appearance.highlight_fields", PrefValue::Bool(v)) => d.highlight_fields = v,
+            // free-pdf-sdk: the display theme row of a white-label brand (`appearance_page`), applied as the framework
+            // page's mode is (`apply_selection`).
+            ("appearance.theme", PrefValue::Choice(id)) => {
+                if let Some(mode) = lookup(&theme_table(), &id) {
+                    self.selection.mode = Some(mode);
+                }
+            }
             ("appearance.reading.mode", PrefValue::Choice(id)) => {
                 if id == "custom" {
                     d.custom_reading_colors = true;
@@ -545,6 +562,13 @@ impl PreferencesModel for Prefs<'_> {
         // free-pdf-sdk: the theme modes are the `view.theme.*` commands; without any the page keeps its other rows.
         let modes = [craft::theme::ModeChoice::System, craft::theme::ModeChoice::Light, craft::theme::ModeChoice::Dark];
         if !modes.into_iter().any(|mode| self.app.allows_theme_mode(mode)) {
+            return false;
+        }
+        // free-pdf-sdk: the page's Light Theme and Dark Theme rows offer the built-in ArtCraft theme by name, and a
+        // white-label brand shows none of ArtCraft's marks. The app applies no theme picked there (`apply_selection`
+        // takes the mode and the motion), so under such a brand the display theme is a row of the page instead
+        // (`appearance_page`), and the motion is General's Animation effects.
+        if crate::brand::white_label() {
             return false;
         }
         let before = self.selection.clone();
@@ -652,7 +676,14 @@ impl PreferencesDraft for Prefs<'_> {
         i18n::set_current(Lang::from_pref(&self.app.language));
         self.app.ui_scale = d.ui_scale;
         crate::side_panels::set_tools_on_right(self.app, d.tools_right)?;
-        crate::side_panels::set_rail_side(self.app, if d.rail_right { DockSide::End } else { DockSide::Start })?;
+        // free-pdf-sdk: the rail moves only to a side the profile lets it move to; otherwise the draft takes back the
+        // side the rail keeps, so the window doesn't apply it again.
+        let rail_side = if d.rail_right { DockSide::End } else { DockSide::Start };
+        if crate::side_panels::rail_moves_to(self.app, rail_side) {
+            crate::side_panels::set_rail_side(self.app, rail_side)?;
+        } else {
+            self.draft.rail_right = self.app.rail_side != DockSide::Start;
+        }
         self.app.animation_effects = d.animation;
         self.app.reopen_last_session = d.reopen_last_session;
         self.app.restore_last_view = d.restore_last_view;
@@ -724,6 +755,11 @@ impl Prefs<'_> {
         mode_table().into_iter().filter(|(mode, ..)| self.app.allows_mode(*mode)).collect()
     }
 
+    /// free-pdf-sdk: the display themes the profile allows (their `view.theme.*` commands).
+    fn offered_themes(&self) -> Table<'static, craft::theme::ModeChoice> {
+        theme_table().into_iter().filter(|(mode, ..)| self.app.allows_theme_mode(*mode)).collect()
+    }
+
     fn general_page(&self) -> PageSpec<'_> {
         let d = &*self.draft;
         let t = &self.texts;
@@ -741,7 +777,9 @@ impl Prefs<'_> {
             RowSpec::new("general.scale", tl!("Interface size"), RowKind::choice(scale, scales))
                 .help(tl!("Auto follows the system's text size. Pages always render at the display's full resolution.")),
             choice_row("general.tools_side", tl!("Tools panel side"), d.tools_right, &side_table()),
-            choice_row("general.rail_side", tl!("Navigation rail side"), d.rail_right, &side_table()),
+            // free-pdf-sdk: offered while the profile lets the rail move to both sides (`side_panels::rail_moves_to`).
+            choice_row("general.rail_side", tl!("Navigation rail side"), d.rail_right, &side_table())
+                .visible([DockSide::Start, DockSide::End].into_iter().all(|side| crate::side_panels::rail_moves_to(self.app, side))),
             choice_row("general.animation", tl!("Animation effects"), d.animation, &animation_table()),
         ];
         #[cfg(not(target_arch = "wasm32"))]
@@ -793,10 +831,17 @@ impl Prefs<'_> {
             RowSpec::new("appearance.reading.line_art", tl!("Change the colour of line art as well as text"), RowKind::Bool(line_art))
                 .enabled(custom),
         ];
-        let display = vec![
+        let mut display = vec![
             RowSpec::new("appearance.edge_shadows", tl!("Show Page Edge Shadows"), RowKind::Bool(d.show_page_edge_shadows)),
             RowSpec::new("appearance.highlight_fields", tl!("Highlight fields"), RowKind::Bool(d.highlight_fields)),
         ];
+        // free-pdf-sdk: under a white-label brand the display theme is a row here (`custom_page`): the themes the profile
+        // allows, as View ▸ Display theme offers them.
+        let themes = if crate::brand::white_label() { self.offered_themes() } else { Vec::new() };
+        if !themes.is_empty() {
+            let mode = self.selection.mode.unwrap_or(self.app.theme_preference);
+            display.insert(0, choice_row("appearance.theme", tl!("Display theme"), mode, &themes));
+        }
         PageSpec::custom("appearance", tl_ctx!("theme", "Appearance"))
             .group(GroupSpec::new(None, display))
             .group(GroupSpec::new(Some(tl!("Reading colours")), reading))

@@ -375,8 +375,8 @@ pub(crate) struct DockSpecs {
     toolbar_body_height: Option<f32>,
     /// The page area's title.
     document_title: String,
-    /// free-pdf-sdk: the profile locks the layout ([`crate::profile::UiProfile::lock_layout`]): no panel moves, floats
-    /// or closes from its tab, so the dock offers none of that.
+    /// free-pdf-sdk: the profile keeps the layout ([`crate::profile::UiProfile::locks_layout`]: a locked layout, or no
+    /// Preferences): no panel moves, floats or closes from its tab, so the dock offers none of that.
     locked: bool,
 }
 
@@ -405,7 +405,7 @@ impl DockSpecs {
             toolbar_cells: crate::hotbar::rail_cells(app),
             toolbar_body_height: None,
             document_title: crate::i18n::t("Document").to_owned(),
-            locked: app.profile.lock_layout,
+            locked: app.profile.locks_layout(),
         }
     }
 }
@@ -521,17 +521,26 @@ impl DockPanels<PanelId> for Panels<'_> {
         match panel {
             // PLAN: assumed `calc_order_ui::header(ui)` (pdf-forms-w12).
             PanelId::Tools => {
+                // free-pdf-sdk: Back, Expand and the calculation order's Back show while the profile allows them.
+                let shows = |id: &str| self.app.shows_command(id);
+                let (back, expand, back_to_form) = (shows("tools.all"), shows("tools.expand"), shows("form.calculation_order.back"));
                 if self.app.left == LeftPanel::CalculationOrder {
-                    crate::calc_order_ui::header(ui);
+                    if back_to_form {
+                        crate::calc_order_ui::header(ui);
+                    }
                 } else if crate::organize_panel::showing(self.app) {
-                    IconButton::command(IconSpec::svg(IconId::new("chevron_left")), CommandRef::new("tools.all")).show(ui);
+                    if back {
+                        IconButton::command(IconSpec::svg(IconId::new("chevron_left")), CommandRef::new("tools.all")).show(ui);
+                    }
                     IconButton::command(IconSpec::svg(IconId::new("close")), CommandRef::new("page.organize")).label(tl!("Close panel")).show(ui);
                 } else if (self.app.left == LeftPanel::Tool("edit") && self.app.mode != Mode::Edit)
                     || (self.app.mode == Mode::AllTools && matches!(self.app.left, LeftPanel::Tool(_)))
                 {
                     // A tool opened from All tools returns to its list; workspace tabs keep their own panels.
-                    IconButton::command(IconSpec::svg(IconId::new("chevron_left")), CommandRef::new("tools.all")).show(ui);
-                } else if self.app.left == LeftPanel::AllTools {
+                    if back {
+                        IconButton::command(IconSpec::svg(IconId::new("chevron_left")), CommandRef::new("tools.all")).show(ui);
+                    }
+                } else if self.app.left == LeftPanel::AllTools && expand {
                     IconButton::command(IconSpec::svg(IconId::new("maximize_2")), CommandRef::new("tools.expand")).show(ui);
                 }
             }
@@ -648,7 +657,8 @@ pub fn dock(app: &mut PdfCraftApp, ui: &mut Ui) {
     let shown_by_profile = |panel: &PanelId| profile_shows(app, *panel);
     // The side panels' icons are the rail: without it (`ui:rail`) only an open side panel shows.
     let rail = app.profile.shows_part(crate::profile::parts::RAIL);
-    let locked = app.profile.lock_layout;
+    // free-pdf-sdk: a profile without Preferences keeps the layout as a locked one does (`UiProfile::locks_layout`).
+    let locked = app.profile.locks_layout();
     let inset = app.notice_inset;
     // The specs leave the app while its panels borrow it, and come back with their revision.
     // Home and Combine have no side panel and no toolbar, and Read mode hides the tools and the quick toolbar, not the
@@ -789,6 +799,12 @@ pub(crate) fn set_rail_side(app: &mut PdfCraftApp, side: DockSide) -> Result<(),
     Ok(())
 }
 
+/// free-pdf-sdk: whether the profile lets the rail move to `side`: it shows the command that docks the rail there
+/// (`view.rail.left`, `view.rail.right`), which a locked layout refuses as well.
+pub(crate) fn rail_moves_to(app: &PdfCraftApp, side: DockSide) -> bool {
+    app.shows_command(if side == DockSide::Start { "view.rail.left" } else { "view.rail.right" })
+}
+
 /// Whether the tools panel is docked at the end edge; `false` at the start edge and while it is closed.
 pub(crate) fn tools_on_right(app: &PdfCraftApp) -> bool {
     edge_of(&app.dock, PanelId::Tools) == Some(DockEdge::End)
@@ -810,7 +826,7 @@ fn edge_param(value: &str, key: &str) -> Result<DockEdge, String> {
     }
 }
 
-/// Whether a panel request only does what a locked layout ([`crate::profile::UiProfile::lock_layout`]) still
+/// Whether a panel request only does what a locked layout ([`crate::profile::UiProfile::locks_layout`]) still
 /// allows: open a panel, but not close or move it, move the rail or reset the layout.
 fn allowed_when_locked(reset: bool, params: &Value) -> bool {
     let given = |key: &str| params.get(key).is_some_and(|value| !value.is_null());
@@ -822,7 +838,8 @@ fn allowed_when_locked(reset: bool, params: &Value) -> bool {
 /// A request is checked whole before anything changes. Panel sizes are not parameters: they are the dock's, set by
 /// dragging a divider or by `ui.dock.apply`.
 pub fn command(app: &mut PdfCraftApp, reset: bool, params: &Value) -> Result<Value, String> {
-    if app.profile.lock_layout && !allowed_when_locked(reset, params) {
+    // free-pdf-sdk: a profile without Preferences keeps the layout as a locked one does (`UiProfile::locks_layout`).
+    if app.profile.locks_layout() && !allowed_when_locked(reset, params) {
         return Err("The panel layout is locked".into());
     }
     if reset {
@@ -869,6 +886,12 @@ pub fn command(app: &mut PdfCraftApp, reset: bool, params: &Value) -> Result<Val
     {
         return Err(format!("the profile doesn't allow the {} panel", params.get("panel").and_then(Value::as_str).unwrap_or_default()));
     }
+    // free-pdf-sdk: nor does the rail move to a side the profile doesn't let it move to (`rail_moves_to`).
+    if let Some(side) = rail
+        && !rail_moves_to(app, side)
+    {
+        return Err("the profile doesn't allow moving the navigation rail there".into());
+    }
     if let Some(panel) = panel {
         if let Some(open) = open {
             show_panel(app, panel, open)?;
@@ -896,7 +919,8 @@ fn profile_shows(app: &PdfCraftApp, panel: PanelId) -> bool {
 /// `ui.dock.apply {action}`: one dock action applied to the workspace under the panels' permissions.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn dock_method(app: &mut PdfCraftApp, method: &str, params: &Value) -> Option<Result<Value, String>> {
-    let locked = app.profile.lock_layout;
+    // free-pdf-sdk: a profile without Preferences keeps the layout as a locked one does (`UiProfile::locks_layout`).
+    let locked = app.profile.locks_layout();
     dock_rpc::dock_method(Arc::make_mut(&mut app.dock), &*app.dock_specs, locked, method, params)
 }
 

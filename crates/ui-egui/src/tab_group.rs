@@ -378,6 +378,9 @@ pub fn group_editor_popup(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: crate
         return;
     };
 
+    // free-pdf-sdk: New tab in group opens files, as File ▸ Open does, and Close group closes the group's tabs: each
+    // shows only where the profile allows it.
+    let (may_open, may_close) = (app.profile.allows_id("file.open"), app.profile.allows_id("file.close"));
     ui.set_min_width(220.0);
     Stack::new().show(ui, |ui, _| {
         Text::new(tl!("Group name")).show(ui);
@@ -410,7 +413,9 @@ pub fn group_editor_popup(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: crate
 
         ui.separator();
 
-        if Button::new(tl!("New tab in group")).variant(Variant::GHOST).show(ui).clicked() {
+        if may_open && Button::new(tl!("New tab in group")).variant(Variant::GHOST).show(ui).clicked() {
+            // free-pdf-sdk: the chosen files open only while the profile still lets files open, as `may_open` asks.
+            app.next_pick_for("file.open");
             app.open_dialog_in_group(Some((group_id, place)));
             *close_popup = true;
         }
@@ -420,7 +425,7 @@ pub fn group_editor_popup(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: crate
             *close_popup = true;
         }
 
-        if Button::new(tl!("Close group")).variant(Variant::GHOST).show(ui).clicked() {
+        if may_close && Button::new(tl!("Close group")).variant(Variant::GHOST).show(ui).clicked() {
             app.tab_action(ui.ctx(), crate::tab_context::Action::CloseGroup(group_id));
             *close_popup = true;
         }

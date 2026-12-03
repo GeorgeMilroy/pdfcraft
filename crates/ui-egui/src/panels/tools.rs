@@ -149,7 +149,10 @@ fn all_tools(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
 fn all_tools_body(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let shown = visible_tools(app);
     let pinnable = pinnable(app);
-    let pins: Vec<Option<bool>> = shown.iter().map(|g| pinnable.then(|| app.is_tool_pinned(g.id))).collect();
+    // free-pdf-sdk: a pinned row's part unpins its tool, so it shows only while the profile allows unpinning, as Home's
+    // tile action does (`PdfCraftApp::allows_unpinning_tools`).
+    let unpins = app.allows_unpinning_tools();
+    let pins: Vec<Option<bool>> = shown.iter().map(|g| pinnable.then(|| app.is_tool_pinned(g.id)).filter(|&pinned| unpins || !pinned)).collect();
     let out = List::<usize>::new(tl!("All tools").to_owned())
         .natural_height(true)
         .select(SelectMode::Single)

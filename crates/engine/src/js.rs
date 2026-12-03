@@ -891,6 +891,18 @@ impl Session {
         !self.js_off
     }
 
+    /// free-pdf-sdk: let scripts add or show pages from templates (on by default, as pdfcraft ships). Off, as for a
+    /// viewer whose profile refuses page changes, a button's, a link's, the console's or a document's script that asks
+    /// for such a page gets none, and its console says so, as a field's own script's does.
+    pub fn set_script_pages(&mut self, on: bool) {
+        self.script_pages_off = !on;
+    }
+
+    /// free-pdf-sdk: whether scripts may add or show pages from templates ([`Session::set_script_pages`]).
+    pub fn script_pages(&self) -> bool {
+        !self.script_pages_off
+    }
+
     /// Whether the viewer highlights form fields (Highlight fields), which forms' scripts read as
     /// `app.runtimeHighlight`. A script that changes it asks for [`Request::Highlight`]; the
     /// viewer then calls this with the new setting.
@@ -1293,9 +1305,13 @@ impl Session {
         let button = may_change_pages;
         let mut pages = Vec::new();
         let (mut over, mut overlaid, mut not_button) = (false, None, false);
+        // free-pdf-sdk: whether a page was left out because scripts may not change the pages here.
+        let mut refused = false;
         for r in std::mem::take(&mut o.requests) {
             match r {
                 Request::SpawnTemplate { .. } | Request::SetTemplateHidden { .. } if !button => not_button = true,
+                // free-pdf-sdk: none at all while the viewer lets no script change the pages (`Session::set_script_pages`).
+                Request::SpawnTemplate { .. } | Request::SetTemplateHidden { .. } if self.script_pages_off => refused = true,
                 Request::SpawnTemplate { .. } | Request::SetTemplateHidden { .. } if pages.len() >= MAX_TEMPLATE_PAGES => over = true,
                 Request::SpawnTemplate { overlay: true, name, .. } => overlaid = overlaid.or(Some(name)),
                 Request::SpawnTemplate { name, page, rename, overlay: false } => pages.push(Edit::SpawnTemplate { name, at: page, rename }),
@@ -1309,6 +1325,10 @@ impl Session {
         }
         if not_button {
             o.console.push("A field script asked to add or show a page from a template; only a button may change the pages".into());
+        }
+        // free-pdf-sdk: said once, however many pages the script asked for.
+        if refused {
+            o.console.push("A script asked to add or show a page from a template; this viewer doesn't allow page changes".into());
         }
         if over {
             o.console.push(format!("A script may add or show at most {MAX_TEMPLATE_PAGES} pages from templates at a time; the rest were left out"));

@@ -312,6 +312,9 @@ impl PdfCraftApp {
         // The web has no folder to pick: the files download.
         #[cfg(target_arch = "wasm32")]
         task(self, PathBuf::new());
+        // free-pdf-sdk: exported only while the profile still allows exporting, as at the start, and this export's command.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.next_pick_while(move |app| app.profile.allows_feature(crate::features::Feature::Export) && app.shows_command(kind.key()));
         #[cfg(not(target_arch = "wasm32"))]
         self.pick_first(PickRequest::folder("export.folder").title(tl!("Choose a folder for the exported files")), None, move |app, _, dir| {
             task(app, dir)

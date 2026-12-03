@@ -92,9 +92,12 @@ fn tile(g: &'static ToolGroup, items: &[&'static str]) -> Tile<'static> {
 pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let mut chosen = None;
     let mut escape = false;
+    // free-pdf-sdk: Collapse shows while the profile allows its command. Escape and choosing a tool still put the view
+    // away, so it never traps the user.
+    let collapse = app.shows_command("tools.collapse");
     Panel::new(tl!("All tools").to_owned())
         .titled()
-        .commands([HeaderCommand::new(IconId::new("minimize-2"), CommandRef::new("tools.collapse"))])
+        .commands([HeaderCommand::new(IconId::new("minimize-2"), CommandRef::new("tools.collapse"))].into_iter().filter(|_| collapse))
         .show(ui, |ui, cx| {
             // The search field takes the keys whenever nothing else holds them, as it did when the view opened.
             TextField::search(tl!("Search tools and commands…").to_owned(), Bind::bound(&mut app.all_tools_query))
