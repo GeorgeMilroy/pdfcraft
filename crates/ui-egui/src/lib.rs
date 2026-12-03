@@ -523,6 +523,9 @@ pub struct PdfCraftApp {
     pub(crate) script_shown: Option<js_ui::ScriptShown>,
     /// The notices posted since the last pass, which `notices::show` hands to the toast service.
     pub(crate) posted_notices: Vec<craft::ui::notices::PostedNotice>,
+    /// free-pdf-sdk: the text of the last notice posted ([`Self::notify`]), for an embedding host that reports why
+    /// an action it asked for was refused: it clears this, asks, and reads it. The app itself never reads it.
+    pub last_notice: Option<String>,
     /// The text of the last refused edit's notice, for a dialog that shows the refusal in place.
     pub(crate) last_edit_refusal: Option<String>,
     /// The notice center that posts them and shows the cards.

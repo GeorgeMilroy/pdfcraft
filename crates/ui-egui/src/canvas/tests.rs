@@ -759,3 +759,21 @@ fn a_new_bookmark_on_a_document_that_refuses_it_runs_as_pdfcraft_ships() {
         assert_eq!(app.posted_notices.contains(&PostedNotice::new("Not allowed")), !runs, "{:?}", app.posted_notices);
     }
 }
+
+/// free-pdf-sdk: an embedding host reads why an edit it asked for was refused: the profile's refusal, as the
+/// engine's, is the last notice.
+#[test]
+fn a_refused_edit_leaves_its_reason_as_the_last_notice() {
+    let ctx = egui::Context::default();
+    let mut app = PdfCraftApp::for_unit_tests();
+    app.open_bytes(&ctx, "doc.pdf", None, fox_pages_pdf()).unwrap();
+    app.set_profile(crate::profile::UiProfile { read_only: true, ..crate::profile::UiProfile::default() });
+    app.last_notice = None;
+    assert!(!app.apply_edit(&ctx, pdfcraft_engine::Edit::DeletePages { pages: vec![0] }));
+    assert_eq!(app.last_notice.as_deref(), Some("Not allowed"));
+    // The engine's refusal names the edit and why.
+    app.set_profile(crate::profile::UiProfile::default());
+    app.last_notice = None;
+    assert!(!app.apply_edit(&ctx, pdfcraft_engine::Edit::DeletePages { pages: vec![99] }));
+    assert!(app.last_notice.as_deref().is_some_and(|m| m.contains("failed")), "{:?}", app.last_notice);
+}
