@@ -32,6 +32,9 @@ pub struct Document {
     pub dirty: bool,
     /// Bumped on every change to the working file (edit, undo, redo, save); autosave compares it.
     pub(crate) generation: u64,
+    /// free-pdf-sdk: how many undo steps edits have taken since the document was opened. It never goes down, so it
+    /// tells a new step from an old one even when the full history drops its oldest step for the new one.
+    pub(crate) steps_taken: u64,
     /// Why the document cannot be edited (e.g. encryption), if so.
     pub read_only_reason: Option<String>,
     /// Interactive form fields of the current state (empty without a form).
@@ -539,6 +542,13 @@ impl Document {
     /// How many steps Undo can take back: a step still at this depth is still the last one.
     pub fn undo_depth(&self) -> usize {
         self.editor.as_ref().map_or(0, |e| e.undo.len())
+    }
+
+    /// free-pdf-sdk: how many undo steps edits have taken since the document was opened. Unlike
+    /// [`Document::undo_depth`], it still grows when the history is full and drops its oldest step for the new one,
+    /// and Undo, Redo, saving and Revert leave it as it is.
+    pub fn steps_taken(&self) -> u64 {
+        self.steps_taken
     }
 
     /// What Undo would undo, in parts, for an interface that says it in another language.

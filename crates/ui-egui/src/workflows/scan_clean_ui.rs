@@ -214,7 +214,11 @@ impl PdfCraftApp {
 
     /// Applies a finished clean-up to `doc` as one undoable step and says what it did.
     pub(crate) fn land_scan_clean(&mut self, doc: DocId, result: Result<ScanCleaned, EditError>) {
-        match result.and_then(|cleaned| self.session.apply_scan_clean(doc, cleaned)) {
+        // free-pdf-sdk: a step the profile's undo log knows.
+        let depth = self.undo_depth(doc);
+        let landed = result.and_then(|cleaned| self.session.apply_scan_clean(doc, cleaned));
+        self.log_engine_steps(doc, depth, [crate::features::Feature::Ocr].into_iter().collect());
+        match landed {
             Ok(report) => {
                 // The page rasters, tiles and thumbnails show the old pixels at the same scale.
                 for v in self.views.iter_mut().filter(|v| v.id == doc) {

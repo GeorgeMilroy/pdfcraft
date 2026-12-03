@@ -131,6 +131,8 @@ impl PdfCraftApp {
         let Some(id) = self.views.get(i).map(|v| v.id) else { return };
         match self.session.reload(id, bytes) {
             Ok(()) => {
+                // free-pdf-sdk: the steps the new version's open scripts took, in the profile's undo log.
+                self.log_script_steps(id, 0);
                 // Whatever was unsaved is gone, so there is nothing left to recover, and no
                 // signature placed since the last save is left to ask about locking (#2149).
                 self.forget_recovery(id);
@@ -312,5 +314,55 @@ mod tests {
         assert_eq!(d.info.pages.len(), 2, "the stale version was not applied over the saved one");
         assert!(d.can_undo().is_some(), "the saved document and its history stay");
         assert_eq!(std::fs::read(&path).unwrap(), d.saved_bytes().as_slice(), "C is still on disk");
+    }
+
+    /// free-pdf-sdk: a form whose text field is `note` and whose catalog also holds `catalog` (an open action).
+    fn note_form(catalog: &str) -> Vec<u8> {
+        let form = "/AcroForm << /Fields [4 0 R] /DA (/Helv 0 Tf 0 g) /DR << /Font << /Helv 5 0 R >> >> >>";
+        let objs = [
+            format!("<< /Type /Catalog /Pages 2 0 R {form} {catalog} >>"),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 300] >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /Annots [4 0 R] >>".to_string(),
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (note) /V () /Rect [20 250 180 270] /P 3 0 R /F 4 >>".to_string(),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
+        ];
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (i, o) in objs.iter().enumerate() {
+            offsets.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+        }
+        let xref = out.len();
+        out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+        for o in offsets {
+            out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).as_bytes());
+        out
+    }
+
+    /// free-pdf-sdk: a new version's open action runs as the document reloads; what that changes is a step Undo takes
+    /// back under a profile that limits features, as under the default profile. The first version has no open action,
+    /// so the step the reload logs is the only one in the profile's undo log.
+    #[test]
+    fn a_reloaded_versions_open_action_step_can_be_undone_under_a_feature_profile() {
+        use crate::profile::UiProfile;
+        let ctx = egui::Context::default();
+        let all = UiProfile { features: Some(crate::features::FeatureSet::all()), ..UiProfile::default() };
+        let opening = "/OpenAction << /S /JavaScript /JS (getField\\('note'\\).value = 'opened';) >>";
+        for profile in [UiProfile::default(), all] {
+            let mut app = PdfCraftApp::for_unit_tests();
+            app.set_profile(profile);
+            app.open_bytes(&ctx, "form.pdf", None, note_form("")).unwrap();
+            let id = app.views[0].id;
+            let note = |app: &PdfCraftApp| {
+                let doc = app.session.get(id);
+                doc.and_then(|d| d.form.iter().find(|f| f.name == "note").map(|f| f.value.join(","))).unwrap_or_default()
+            };
+            app.reload_view(&ctx, 0, Arc::new(note_form(opening)));
+            assert_eq!(note(&app), "opened", "the new version's open action ran; {:?}", app.posted_notices);
+            app.undo(&ctx);
+            assert_eq!(note(&app), "", "undone; {:?}", app.posted_notices);
+        }
     }
 }

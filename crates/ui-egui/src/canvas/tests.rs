@@ -852,3 +852,134 @@ fn a_refused_edit_leaves_its_reason_as_the_last_notice() {
     assert!(!app.apply_edit(&ctx, pdfcraft_engine::Edit::DeletePages { pages: vec![99] }));
     assert!(app.last_notice.as_deref().is_some_and(|m| m.contains("failed")), "{:?}", app.last_notice);
 }
+
+/// free-pdf-sdk: Mark as comments, in the Compare panel, adds the differences as notes (comments) and text highlights
+/// (markup) only while the profile allows both; otherwise it adds nothing and says it isn't allowed.
+#[test]
+fn marking_compare_differences_needs_comments_and_markup() {
+    use crate::features::{Feature, FeatureSet};
+    use crate::profile::UiProfile;
+    use craft::ui::notices::PostedNotice;
+    let ctx = egui::Context::default();
+    let s = pdfcraft_engine::Session::new();
+    let v1 = s.create_from_text("t", "Delivery within five days. Returns accepted.").unwrap().to_vec();
+    let v2 = s.create_from_text("t", "Delivery within three days. Returns accepted for a week.").unwrap().to_vec();
+    let app_only = UiProfile { features: Some([Feature::App].into_iter().collect::<FeatureSet>()), ..UiProfile::default() };
+    for (profile, marks) in [(UiProfile::default(), true), (UiProfile { read_only: true, ..UiProfile::default() }, false), (app_only, false)] {
+        let mut app = PdfCraftApp::for_unit_tests();
+        app.open_bytes(&ctx, "v1.pdf", None, v1.clone()).unwrap();
+        app.open_bytes(&ctx, "v2.pdf", None, v2.clone()).unwrap();
+        app.set_profile(profile);
+        app.compare_old = Some(app.views[0].id);
+        app.run_compare(&ctx);
+        assert!(app.compare.is_some(), "compared; {:?}", app.posted_notices);
+        let (index, new) = app.active_ids().unwrap();
+        app.posted_notices.clear();
+        app.compare_action(&ctx, index, crate::compare_ui::PanelAction::Mark);
+        let added = app.session.get(new).unwrap().info.annotations.len();
+        assert_eq!(added > 0, marks, "{added} comments added; {:?}", app.posted_notices);
+        assert_eq!(app.posted_notices.contains(&PostedNotice::new("Not allowed")), !marks, "{:?}", app.posted_notices);
+    }
+}
+
+/// free-pdf-sdk: a form whose Will Save and Will Print scripts fill in its text field `note`.
+fn document_actions_pdf() -> Vec<u8> {
+    let form = "/AcroForm << /Fields [4 0 R] /DA (/Helv 0 Tf 0 g) /DR << /Font << /Helv 5 0 R >> >> >>";
+    let objects = [
+        format!("<< /Type /Catalog /Pages 2 0 R {form} /AA << /WS 6 0 R /WP 7 0 R >> >>"),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 300] >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /Annots [4 0 R] >>".to_string(),
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (note) /V () /Rect [20 250 180 270] /P 3 0 R /F 4 >>".to_string(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
+        "<< /S /JavaScript /JS (getField\\('note'\\).value = 'saving';) >>".to_string(),
+        "<< /S /JavaScript /JS (getField\\('note'\\).value = 'printing';) >>".to_string(),
+    ];
+    let mut bytes = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, object) in objects.iter().enumerate() {
+        offsets.push(bytes.len());
+        bytes.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = bytes.len();
+    bytes.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for offset in offsets {
+        bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    bytes.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
+    bytes
+}
+
+/// free-pdf-sdk: what a form's Will Save or Will Print script changes is a step Undo takes back under a profile that
+/// limits features, as without one.
+#[test]
+fn a_document_scripts_step_can_be_undone_under_a_feature_profile() {
+    use crate::profile::UiProfile;
+    use pdfcraft_engine::js::DocumentScriptEvent;
+    let ctx = egui::Context::default();
+    let all = UiProfile { features: Some(crate::features::FeatureSet::all()), ..UiProfile::default() };
+    for profile in [UiProfile::default(), all] {
+        for (event, said) in [(DocumentScriptEvent::WillSave, "saving"), (DocumentScriptEvent::WillPrint, "printing")] {
+            let mut app = PdfCraftApp::for_unit_tests();
+            app.open_bytes(&ctx, "form.pdf", None, document_actions_pdf()).unwrap();
+            app.set_profile(profile.clone());
+            let id = app.views[0].id;
+            let note = |app: &PdfCraftApp| {
+                let doc = app.session.get(id);
+                doc.and_then(|d| d.form.iter().find(|f| f.name == "note").map(|f| f.value.join(","))).unwrap_or_default()
+            };
+            app.run_document_actions(&ctx, id, event);
+            assert_eq!(note(&app), said);
+            app.undo(&ctx);
+            assert_eq!(note(&app), "", "undone; {:?}", app.posted_notices);
+        }
+    }
+}
+
+/// free-pdf-sdk: a form whose open action fills in its text field `note`.
+fn opening_note_pdf() -> Vec<u8> {
+    let form = "/AcroForm << /Fields [4 0 R] /DA (/Helv 0 Tf 0 g) /DR << /Font << /Helv 5 0 R >> >> >>";
+    let open = "/OpenAction << /S /JavaScript /JS (getField\\('note'\\).value = 'opened';) >>";
+    let objects = [
+        format!("<< /Type /Catalog /Pages 2 0 R {form} {open} >>"),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 300] >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /Annots [4 0 R] >>".to_string(),
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (note) /V () /Rect [20 250 180 270] /P 3 0 R /F 4 >>".to_string(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
+    ];
+    let mut bytes = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, object) in objects.iter().enumerate() {
+        offsets.push(bytes.len());
+        bytes.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = bytes.len();
+    bytes.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for offset in offsets {
+        bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    bytes.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
+    bytes
+}
+
+/// free-pdf-sdk: a PDF the app makes (a converted file, a combined or extracted one, a comment summary) opens in a
+/// tab of its own and runs its open action; what that changes is a step Undo takes back under a profile that limits
+/// features, as under the default profile.
+#[test]
+fn a_new_documents_open_action_step_can_be_undone_under_a_feature_profile() {
+    use crate::profile::UiProfile;
+    let ctx = egui::Context::default();
+    let all = UiProfile { features: Some(crate::features::FeatureSet::all()), ..UiProfile::default() };
+    for profile in [UiProfile::default(), all] {
+        let mut app = PdfCraftApp::for_unit_tests();
+        app.set_profile(profile);
+        app.open_new_document("Untitled.pdf", std::sync::Arc::new(opening_note_pdf())).unwrap();
+        let id = app.views[0].id;
+        let note = |app: &PdfCraftApp| {
+            let doc = app.session.get(id);
+            doc.and_then(|d| d.form.iter().find(|f| f.name == "note").map(|f| f.value.join(","))).unwrap_or_default()
+        };
+        assert_eq!(note(&app), "opened", "the open action ran; {:?}", app.posted_notices);
+        app.undo(&ctx);
+        assert_eq!(note(&app), "", "undone; {:?}", app.posted_notices);
+    }
+}

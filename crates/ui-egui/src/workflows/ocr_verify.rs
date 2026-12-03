@@ -1375,6 +1375,12 @@ fn apply(app: &mut PdfCraftApp, ctx: &egui::Context, n: Intents) {
 /// editable mode asks where to write the new `<name>_ocr.pdf`. Stale sessions and empty
 /// reviews are typed failures the user sees (the edits are kept).
 fn do_accept(v: &mut OcrVerify, app: &mut PdfCraftApp, ctx: &egui::Context) {
+    // free-pdf-sdk: the review stays open when the profile comes to refuse recognizing text (Ocr), whose review this
+    // is: Accept then applies nothing and asks for no file, and the review stays as it was.
+    if !app.profile.allows_feature(crate::features::Feature::Ocr) {
+        app.notify(tl!("Not allowed"));
+        return;
+    }
     let doc = v.doc;
     match app.ocr_draft.output_mode {
         OutputMode::Searchable => {
@@ -2026,6 +2032,46 @@ mod tests {
         assert!(files.file(&target).is_some(), "the editable copy is written");
         assert_eq!(app.ocr_verify.phase, Phase::Idle, "a successful save ends the review");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// free-pdf-sdk: once the profile refuses recognizing text (Ocr), Accept on a review left open applies nothing in
+    /// searchable mode and asks for no file in editable mode; the user is told and the review stays ready.
+    #[test]
+    fn accept_is_refused_once_the_profile_refuses_ocr() {
+        let no_ocr = || {
+            let mut features = crate::features::FeatureSet::all();
+            features.remove(crate::features::Feature::Ocr);
+            crate::profile::UiProfile { features: Some(features), ..crate::profile::UiProfile::default() }
+        };
+        // Searchable: the document gets no step.
+        let (mut app, id) = app_review(vec![vec![word("one", Some(95.0))]]);
+        app.set_profile(no_ocr());
+        with_state(&mut app, |v, app| do_accept(v, app, &egui::Context::default()));
+        assert_eq!(app.session.get(id).and_then(|d| d.can_undo()), None, "nothing is applied");
+        assert_eq!(app.ocr_verify.phase, Phase::ReviewReady, "the review stays");
+        assert!(said(&mut app).contains("Not allowed"));
+        // Editable: no file is asked for, so the answer queued for one is never written.
+        let files = Arc::new(craft::host::ScriptedFiles::new());
+        let host = craft::host::Host::builder(crate::APP_INFO).files(files.clone()).build();
+        let mut app = PdfCraftApp::for_unit_tests_on(Arc::new(host));
+        let text = app.session.create_from_text("t", "Recognize these scanned words").expect("fixture");
+        let id = app.session.open("t.pdf", None, text, None).expect("fixture");
+        let job = app.session.ocr_job(id, &[0], OcrSettings::default()).expect("fixture");
+        app.ocr_verify.load(
+            id,
+            job.guard.clone(),
+            vec![OcrPage { already_on_page: 0, page: 0, words: vec![word("w", Some(95.0))], skipped: None, notes: Vec::new() }],
+        );
+        app.ocr_draft.output_mode = OutputMode::EditableText;
+        app.set_profile(no_ocr());
+        use craft::host::Files as _;
+        let target = PathBuf::from("out/t_ocr.pdf");
+        files.answer_next(Picked::Paths(vec![target.clone()])).expect("queued");
+        with_state(&mut app, |v, app| do_accept(v, app, &egui::Context::default()));
+        app.process_picks(&egui::Context::default());
+        assert!(files.file(&target).is_none(), "the editable copy is not written");
+        assert_eq!(app.ocr_verify.phase, Phase::ReviewReady, "the review stays");
+        assert_eq!(app.ocr_verify.doc, Some(id));
     }
 
     /// Region re-OCR refuses an empty, inverted or out-of-page rectangle BEFORE running: no

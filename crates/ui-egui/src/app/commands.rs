@@ -14,7 +14,9 @@ impl PdfCraftApp {
                 .iter()
                 .flat_map(|g| g.sections.iter().flat_map(|s| s.items.iter()))
                 .any(|i| i.command == spec.id);
-            if self.active.is_none() && needs_document && is_tool && !self.command_enabled(spec) {
+            // free-pdf-sdk: only where the profile lets files open (File ▸ Open); otherwise the command says to open a
+            // document first, as it does from anywhere else.
+            if self.active.is_none() && needs_document && is_tool && !self.command_enabled(spec) && self.profile.allows_id("file.open") {
                 self.open_then_run(spec);
                 return;
             }
@@ -183,7 +185,9 @@ impl PdfCraftApp {
     /// Closes the dialogs and windows over the document that serve only commands the profile
     /// refuses. A command's own question before it acts (Revert's, say) is one of them, since its
     /// Proceed runs the command. A dialog that answers what its opener started (an alert, a
-    /// comment's properties, recovery) is not listed: it is gated where it opens.
+    /// comment's properties, recovery) is not listed: it is gated where it opens. A document's
+    /// request that waits for an answer (a link to open, Full Screen mode) goes once the profile
+    /// refuses what it asks for.
     fn close_refused_dialogs(&mut self) {
         use craft::ui::dialog::StackDialog as _;
         // Rename (of a tab's file) answers to no command: it needs the app feature, as the tab menu's Rename… row does.
@@ -250,6 +254,27 @@ impl PdfCraftApp {
         {
             self.dialogs.close_by_id(id);
             self.stamp_dialog = None;
+        }
+        // A document's request that waits for an answer goes once the profile refuses what it asks for, as a new
+        // request is refused then (`request_document_url`, `follow_link`, `finish_open`): its question closes, and an
+        // answer given before the change does nothing (`resolve_pending_link` and `resolve_pending_remote_link` find no
+        // link, and `prompts_pass` enters no full screen).
+        if self.profile.external_links == Some(false) {
+            self.pending_link = None;
+            if let Some(id) = self.prompts.link {
+                self.dialogs.close_by_id(id);
+            }
+        }
+        if !self.profile.allows_feature(features::Feature::App) || !self.profile.allows_id("file.open") {
+            self.pending_remote_link = None;
+            if let Some(id) = self.prompts.remote_link {
+                self.dialogs.close_by_id(id);
+            }
+        }
+        if let Some((id, _)) = self.prompts.full_screen
+            && !self.profile.allows_id("view.full_screen")
+        {
+            self.dialogs.close_by_id(id);
         }
     }
 

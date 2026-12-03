@@ -184,6 +184,8 @@ use xfa_form::{
     XFA_REMOVED_PREFIX, XFA_SCRIPTS_OFF, decode_data_file, image_content_type, is_xfa_data_file, note_warnings, strip_xfa, sync_xfa_state,
     undrawn_field_warnings, xfa_after_data_change, xfa_layout, xfa_redraw, xfa_sync_datasets, xfa_values_from_datasets,
 };
+// free-pdf-sdk: how an import reads a data file on an XFA form, for an embedding host's import gate.
+pub use xfa_form::reads_as_xfa_data;
 
 mod clock;
 mod doc_state;

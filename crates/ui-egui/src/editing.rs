@@ -537,22 +537,50 @@ impl PdfCraftApp {
         })
     }
 
-    /// free-pdf-sdk: how many steps document `id`'s undo history holds (0 without the document).
-    pub(crate) fn undo_depth(&self, id: pdfcraft_engine::DocId) -> usize {
-        self.session.get(id).map_or(0, |d| d.undo_depth())
+    /// free-pdf-sdk: a mark of how many steps document `id` has taken (0 without the document), for
+    /// [`Self::log_engine_steps`]. Not the length of its undo history: that stops growing once the history is full and
+    /// drops its oldest step for each new one, and a step taken then would go unlogged.
+    pub(crate) fn undo_depth(&self, id: pdfcraft_engine::DocId) -> u64 {
+        self.session.get(id).map_or(0, |d| d.steps_taken())
     }
 
-    /// free-pdf-sdk: log the step a session call took for document `id` outside `apply_edit` (Lock, Detect fields,
-    /// recognizing text, Mark differences, camera clean-up), when its undo history grew past `depth`, as using `used`,
-    /// under the engine's own label: Undo and Redo then judge it as they judge apply_edit's steps instead of refusing
-    /// a step the log doesn't know.
-    pub(crate) fn log_engine_steps(&mut self, id: pdfcraft_engine::DocId, depth: usize, used: crate::features::FeatureSet) {
+    /// free-pdf-sdk: log the steps a session call took for document `id` outside `apply_edit` (Lock, Detect fields,
+    /// recognizing text, Mark differences, camera clean-up, Enhance Scanned File, scripts) since `depth`
+    /// ([`Self::undo_depth`]), as using `used`, under the engine's own label: Undo and Redo then judge them as they
+    /// judge apply_edit's steps instead of refusing a step the log doesn't know.
+    pub(crate) fn log_engine_steps(&mut self, id: pdfcraft_engine::DocId, depth: u64, used: crate::features::FeatureSet) {
         let Some(doc) = self.session.get(id) else { return };
+        let taken = doc.steps_taken().saturating_sub(depth);
+        if taken == 0 {
+            return;
+        }
         let Some(label) = doc.undo_label().map(|l| l.as_str().to_owned()) else { return };
         let log = self.edit_log.entry(id).or_default();
-        for _ in depth..doc.undo_depth() {
+        for _ in 0..taken {
             log.applied(&label, used);
         }
+    }
+
+    /// free-pdf-sdk: run `run`, a session call that may run document `id`'s scripts (a button's, a link's, the
+    /// console's, a field's focus and pointer scripts, a signature field's preSign and postSign scripts, the open
+    /// action Revert runs again), and log the steps they took ([`Self::log_script_steps`]): Undo then takes back what a
+    /// script changed under a profile that limits features, as it does without one.
+    pub(crate) fn logged_script<T>(&mut self, id: pdfcraft_engine::DocId, run: impl FnOnce(&mut pdfcraft_engine::Session) -> T) -> T {
+        let depth = self.undo_depth(id);
+        let out = run(&mut self.session);
+        self.log_script_steps(id, depth);
+        out
+    }
+
+    /// free-pdf-sdk: log the steps document `id`'s scripts took since `depth` ([`Self::undo_depth`]; 0 for a document
+    /// just opened, whose open scripts ran), as using JavaScript, and page changes too while scripts may make them
+    /// ([`pdfcraft_engine::Session::set_script_pages`]): a profile that refuses either doesn't take such a step back.
+    pub(crate) fn log_script_steps(&mut self, id: pdfcraft_engine::DocId, depth: u64) {
+        let mut used: crate::features::FeatureSet = [crate::features::Feature::JavaScript].into_iter().collect();
+        if self.session.script_pages() {
+            used.insert(crate::features::Feature::Pages);
+        }
+        self.log_engine_steps(id, depth, used);
     }
 
     /// Whether Undo (or Redo) may run: never in a read-only profile and, when the profile limits
@@ -993,7 +1021,8 @@ impl PdfCraftApp {
             let before: Option<(String, Vec<String>)> = edited.as_ref().and_then(|e| {
                 crate::forms_ui::focused_field(e, &self.session.get(id)?.form).map(|f| (crate::forms_ui::draft_text(f), f.value.clone()))
             });
-            match self.session.field_focus_target(id, &name, obj.map(pdfcraft_engine::js::field_object_id), widget, focus) {
+            // free-pdf-sdk: the step the script takes, in the profile's undo log.
+            match self.logged_script(id, |s| s.field_focus_target(id, &name, obj.map(pdfcraft_engine::js::field_object_id), widget, focus)) {
                 Ok(changed) => {
                     if changed
                         && let Some(info) = self.session.get(id).map(|d| d.info.clone())
@@ -1027,7 +1056,8 @@ impl PdfCraftApp {
             let before: Option<(String, Vec<String>)> = self.views.get(i).and_then(|v| v.session.forms.focus.as_ref()).and_then(|e| {
                 crate::forms_ui::focused_field(e, &self.session.get(id)?.form).map(|f| (crate::forms_ui::draft_text(f), f.value.clone()))
             });
-            match self.session.field_trigger_target(id, &name, Some(object), widget, trigger) {
+            // free-pdf-sdk: the step the script takes, in the profile's undo log.
+            match self.logged_script(id, |s| s.field_trigger_target(id, &name, Some(object), widget, trigger)) {
                 Ok(changed) => {
                     if changed
                         && let Some(info) = self.session.get(id).map(|d| d.info.clone())
@@ -1986,6 +2016,14 @@ impl EditLog {
             self.undo.remove(0);
         }
         self.redo.clear();
+    }
+
+    /// free-pdf-sdk: counts `feature` among the features the last applied step used, for a step whose content needs more
+    /// than its edit's own feature (Field Properties writing a script needs JavaScript too).
+    pub(crate) fn also_used(&mut self, feature: crate::features::Feature) {
+        if let Some((_, used)) = self.undo.last_mut() {
+            used.insert(feature);
+        }
     }
 
     pub(crate) fn stepped(&mut self, undo: bool) {

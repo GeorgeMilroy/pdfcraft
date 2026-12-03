@@ -380,6 +380,8 @@ impl PdfCraftApp {
         activate: bool,
     ) -> Result<DocId, String> {
         let id = self.session.commit_open(prepared);
+        // free-pdf-sdk: the steps its open scripts took, in the profile's undo log.
+        self.log_script_steps(id, 0);
         self.password_prompt = None;
         // A tab opening in front leaves a portfolio's tab, whose file list gives the panel back:
         // the document a portfolio presents opens with the panels any other would.
@@ -438,7 +440,8 @@ impl PdfCraftApp {
         }
         // Full screen is asked for, never taken: a document can't put the app in full screen on
         // its own (the prompt is `ask_full_screen`'s).
-        if activate && initial.full_screen {
+        // free-pdf-sdk: a profile that refuses full screen is not asked to enter it.
+        if activate && initial.full_screen && self.profile.allows_id("view.full_screen") {
             self.ask_full_screen(id);
         }
         if activate {

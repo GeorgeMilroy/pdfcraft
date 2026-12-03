@@ -16268,3 +16268,69 @@ fn inline_conversions_refuse_office_documents_without_running_libreoffice() {
     assert_eq!(s.convert_to_pdf_inline("notes.txt", &Arc::new(b"hello".to_vec())).unwrap().0, SourceKind::Text);
     assert!(s.as_pdf_inline("scan.jpg", &Arc::new(jpeg_bytes())).unwrap().starts_with(b"%PDF-"));
 }
+
+/// free-pdf-sdk: every step an edit takes counts, also once the undo history is full and drops its oldest step for
+/// the new one; Undo and Redo take no new step.
+#[test]
+fn steps_taken_still_count_once_the_undo_history_is_full() {
+    let mut s = Session::new();
+    let id = s.open("t.pdf", None, Arc::new(fixture(1)), None).unwrap();
+    assert_eq!(s.get(id).unwrap().steps_taken(), 0);
+    let full = crate::history::MAX_UNDO;
+    for n in 0..=full {
+        s.apply(id, Edit::SetInfo { key: "Title".into(), value: format!("Draft {n}") }).unwrap();
+    }
+    let taken = u64::try_from(full).unwrap() + 1;
+    let doc = s.get(id).unwrap();
+    assert_eq!((doc.undo_depth(), doc.steps_taken()), (full, taken), "the history is full, and the step that dropped the oldest counts");
+    s.undo(id).unwrap();
+    s.redo(id).unwrap();
+    assert_eq!(s.get(id).unwrap().steps_taken(), taken, "Undo and Redo take no new step");
+}
+
+/// free-pdf-sdk: what the import reads as XFA data: a data document by its root, not XFDF, Acrobat's `<fields>`, a
+/// table, FDF or a PDF. XFDF behind the declaration and 99 comments `<!--c-->` is not, behind 100 it is (the 101st
+/// prolog item is taken for the root). Behind one long comment, XFDF whose start tag the end of the first 64 KiB cuts to
+/// `<xfd`, `<xf` or `<x` is read as XFA data too; cut to `<xfdf` or `<`, or wholly past the first 64 KiB, it is not.
+#[test]
+fn what_the_import_reads_as_xfa_data() {
+    assert!(reads_as_xfa_data(br#"<?xml version="1.0"?><form1><name>Ada</name></form1>"#));
+    assert!(!reads_as_xfa_data(br#"<?xml version="1.0"?><xfdf xmlns="http://ns.adobe.com/xfdf/"/>"#));
+    assert!(!reads_as_xfa_data(b"<fields><note>Ada</note></fields>"));
+    assert!(!reads_as_xfa_data(b"note\nAda\n"));
+    assert!(!reads_as_xfa_data(b"%FDF-1.2\n"));
+    assert!(!reads_as_xfa_data(&fixture(1)));
+    let behind = |prolog: &str| format!(r#"<?xml version="1.0"?>{prolog}<xfdf/>"#);
+    assert!(!reads_as_xfa_data(behind(&"<!--c-->".repeat(99)).as_bytes()), "the declaration and 99 comments are looked through");
+    assert!(reads_as_xfa_data(behind(&"<!--c-->".repeat(100)).as_bytes()), "a 101st prolog item is taken for the root");
+    // The root behind one long comment, its `<` at `at`: the first 64 KiB end at 65,536.
+    let at = |at: usize| behind(&format!("<!--{}-->", "c".repeat(at - r#"<?xml version="1.0"?>"#.len() - "<!---->".len())));
+    for (start, read) in [(65_531, false), (65_532, true), (65_533, true), (65_534, true), (65_535, false), (70_000, false)] {
+        let file = at(start);
+        assert_eq!(file.find("<xfdf"), Some(start));
+        assert_eq!(reads_as_xfa_data(file.as_bytes()), read, "a root at {start}");
+    }
+}
+
+/// free-pdf-sdk: importing into an XFA form reads a file as XFA data when [`reads_as_xfa_data`] says so, and only then,
+/// as a static form without scripts shows: it takes XFDF without a namespace that is read so as its data. XFDF behind
+/// the declaration and 99 short comments adds its comment and leaves the form's values alone; behind 100, or with its
+/// start tag cut by the end of the first 64 KiB to `<x`, the form takes it as its data, emptying its fields, and no
+/// comment is added.
+#[test]
+fn importing_into_an_xfa_form_reads_as_xfa_data_what_reads_as_xfa_data_says() {
+    let behind = |prolog: &str| format!(r#"<?xml version="1.0"?>{prolog}<xfdf><annots><text page="0" rect="20,20,40,40"/></annots></xfdf>"#);
+    let cut = behind(&format!("<!--{}-->", "c".repeat(65_534 - r#"<?xml version="1.0"?>"#.len() - "<!---->".len())));
+    assert_eq!(cut.find("<xfdf"), Some(65_534));
+    for (file, as_data) in [(behind(&"<!--c-->".repeat(99)), false), (behind(&"<!--c-->".repeat(100)), true), (cut, true)] {
+        assert_eq!(reads_as_xfa_data(file.as_bytes()), as_data);
+        let mut s = Session::new().with_clock(|| 1_700_000_000);
+        let form = Arc::new(pdfcraft_xfa::fixtures::static_shell("<form1><page1><name>Ada</name></page1></form1>"));
+        let id = s.open("static.pdf", None, form, None).expect("opens");
+        s.apply(id, Edit::ImportData { name: "notes.xfdf".into(), bytes: Arc::new(file.into_bytes()) }).unwrap();
+        let doc = s.get(id).unwrap();
+        let notes = doc.info.annotations.iter().filter(|a| a.subtype == "Text").count();
+        let name = doc.form.iter().find(|f| f.name.ends_with("name[0]")).map(|f| f.value.clone()).unwrap_or_default();
+        assert_eq!((notes, name.is_empty()), (usize::from(!as_data), as_data), "read as XFA data: {as_data}; the name {name:?}");
+    }
+}

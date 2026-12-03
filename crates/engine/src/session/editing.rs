@@ -380,6 +380,8 @@ impl Session {
             runtime.sync_field_ids(doc.form.iter().map(|f| crate::js::field_object_id(f.obj)));
         }
         doc.generation += 1;
+        // free-pdf-sdk: one more step, whether or not the full history dropped its oldest one for it.
+        doc.steps_taken = doc.steps_taken.saturating_add(1);
         doc.edit_notices = notices;
         // Only this edit's exits are skipped on the next focus loss: one an earlier change ran is
         // no reason to skip a later one.

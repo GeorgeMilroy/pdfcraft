@@ -41,6 +41,10 @@ impl PdfCraftApp {
                     "dark" => craft::theme::ModeChoice::Dark,
                     _ => return Err("theme must be light, dark, or system".into()),
                 };
+                // free-pdf-sdk: not a mode the profile refuses, as View ▸ Display theme leaves it out.
+                if !self.allows_theme_mode(preference) {
+                    return Err(format!("the profile doesn't allow the {value} theme"));
+                }
                 self.set_theme_preference(preference);
             }
             ("show_page_edge_shadows", _) => {

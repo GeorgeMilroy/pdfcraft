@@ -297,7 +297,10 @@ impl PdfCraftApp {
     /// Switches between light and dark from the mode the interface shows now.
     fn toggle_theme(&mut self, ctx: &egui::Context) {
         let next = if self.root_env(ctx).resolved(ctx).mode == craft::theme::Mode::Light { ModeChoice::Dark } else { ModeChoice::Light };
-        self.set_theme_preference(next);
+        // free-pdf-sdk: not to a mode the profile refuses, as View ▸ Display theme leaves it out.
+        if self.allows_theme_mode(next) {
+            self.set_theme_preference(next);
+        }
     }
 
     /// Whether a registered command can run now. The engine judges the document (security,

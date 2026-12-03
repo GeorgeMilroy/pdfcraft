@@ -386,6 +386,8 @@ impl Session {
             password: render_password,
             dirty: false,
             generation: 0,
+            // free-pdf-sdk: no step taken yet.
+            steps_taken: 0,
             read_only_reason,
             form: Arc::new(form),
             marker_scan: OnceLock::new(),

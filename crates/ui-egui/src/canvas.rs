@@ -1455,7 +1455,9 @@ fn page_body(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallbac
     session.placed.extend_from_slice(body.pages);
     out.shown = Some(body.view);
     let Some(parts_out) = parts.as_ref() else { return };
-    let shown = cx.tool == QuickTool::Select && !cx.preparing;
+    // free-pdf-sdk: no sign tabs are painted when the profile refuses signing. page_parts_of gives them no part, so a
+    // painted tab would do nothing when clicked.
+    let shown = cx.tool == QuickTool::Select && !cx.preparing && cx.field_offers.sign;
     let tabs: Vec<_> = body
         .pages
         .iter()

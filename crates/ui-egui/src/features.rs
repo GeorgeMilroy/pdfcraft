@@ -633,6 +633,77 @@ pub fn xfdf_features(text: &str) -> Option<FeatureSet> {
     Some(set)
 }
 
+/// free-pdf-sdk: the features importing the data file `bytes` needs (`Edit::ImportData`), from what the engine takes
+/// from it: comments for the comments it adds, form filling for the field values it sets. A file read here as holding
+/// neither needs neither, as the engine imports nothing from it. A file that can't be read counts as field values, which
+/// an XFA form may still take from it, and as comments too when a PDF header is near its start. A file the engine's
+/// import reads as XFA data ([`pdfcraft_engine::reads_as_xfa_data`]) counts as field values too, whatever else it
+/// holds, XFDF included: an XFA form takes such a file as its data or refuses it.
+pub fn import_features(bytes: &[u8]) -> FeatureSet {
+    // A reader that stops unexpectedly can't tell what the file holds: it counts as both.
+    let (comments, fields) = pdfcraft_engine::guard(|| imported_parts(bytes)).unwrap_or((true, true));
+    let mut set = FeatureSet::empty();
+    if comments {
+        set.insert(Comments);
+    }
+    if fields {
+        set.insert(FormFill);
+    }
+    set
+}
+
+/// free-pdf-sdk: whether importing `bytes` may add comments and whether it may set field values, as the engine reads
+/// the file: another PDF gives its comments, FDF what its `/Annots` and `/Fields` list ([`fdf_parts`]), and other data
+/// what [`text_parts`] finds. A PDF header in the first 1,024 bytes may give comments too, as the engine reads such a
+/// file as a PDF when it can't import it as data. Data that can't be read gives no comments but by that header; an XFA
+/// form may still take field values from it, as it reads its own data files. A file the engine reads as XFA data may
+/// give field values too, whatever [`text_parts`] finds in it.
+fn imported_parts(bytes: &[u8]) -> (bool, bool) {
+    if bytes.starts_with(b"%PDF-") {
+        return (true, false);
+    }
+    let pdf = bytes.get(..1024).unwrap_or(bytes).windows(5).any(|w| w == b"%PDF-");
+    let data = if bytes.starts_with(b"%FDF") { fdf_parts(bytes) } else { text_parts(bytes) };
+    let xfa_data = pdfcraft_engine::reads_as_xfa_data(bytes);
+    data.map_or((pdf, true), |(comments, fields)| (comments || pdf, fields || xfa_data))
+}
+
+/// free-pdf-sdk: what an FDF file holds: comments when its `/Annots` lists any, field values when its `/Fields` does.
+/// `None` when it can't be read as FDF, as pdfcraft-xfdf then can't import it either.
+fn fdf_parts(bytes: &[u8]) -> Option<(bool, bool)> {
+    let fdf = pdfcraft_cos::Document::open(std::sync::Arc::new(bytes.to_vec())).ok()?;
+    let catalog = fdf.get(fdf.root()?);
+    let body = fdf.resolve(catalog.as_dict()?.get(b"FDF")?);
+    let body = body.as_dict()?;
+    let lists = |key: &[u8]| body.get(key).is_some_and(|list| fdf.resolve(list).as_array().is_some_and(|items| !items.is_empty()));
+    Some((lists(b"Annots".as_slice()), lists(b"Fields".as_slice())))
+}
+
+/// free-pdf-sdk: what a data file that isn't FDF holds, read as pdfcraft-xfdf reads it: as UTF-8 (invalid bytes
+/// replaced), after a byte order mark and white space. An XFDF text holds comments in its `<annots>` (of the kinds
+/// pdfcraft-xfdf imports) and field values in its `<fields>`; other XML (Acrobat's form data, an XFA form's data) and
+/// tables (CSV, tab-delimited text) hold field values. `None` for text that starts as XML but doesn't read as XML, as
+/// pdfcraft-xfdf then can't import it either.
+fn text_parts(bytes: &[u8]) -> Option<(bool, bool)> {
+    let text = String::from_utf8_lossy(bytes);
+    let text = text.trim_start_matches('\u{feff}').trim_start();
+    if !text.starts_with('<') {
+        return Some((false, true));
+    }
+    // pdfcraft-xfdf's reader and options, as `xfdf_features` reads XFDF.
+    let mut options = craft_xml::Options { strict: true, doctype: craft_xml::Doctype::Reject, ..Default::default() };
+    options.limits.max_nodes = 2_000_000;
+    options.limits.max_depth = 1_024;
+    let root = options.parse(text.as_bytes()).ok()?;
+    if root.local() != "xfdf" {
+        return Some((false, true));
+    }
+    let listed = |node: &craft_xml::El| XFDF_SUBTYPES.iter().any(|(tag, _)| node.local().eq_ignore_ascii_case(tag));
+    let comments = root.child(craft_xml::Local("annots")).is_some_and(|annots| annots.elements().any(listed));
+    let fields = root.child(craft_xml::Local("fields")).is_some_and(|fields| fields.elements().next().is_some());
+    Some((comments, fields))
+}
+
 /// A field change that only shows or hides the field (`display`), as a Hide action makes.
 fn display_only(c: &pdfcraft_engine::FieldChange) -> bool {
     *c == pdfcraft_engine::FieldChange { name: c.name.clone(), object: c.object, display: c.display, ..Default::default() }
@@ -665,6 +736,9 @@ pub fn edit_allowed(edit: &Edit, allowed: &dyn Fn(Feature) -> bool, annotation: 
         Edit::ReplyToAnnotation { .. } | Edit::SetAnnotationStatus { .. } => allowed(Comments),
         // Pasted comments are comments, each also of its kind (`xfdf_features`).
         Edit::PasteComments { xfdf, .. } => allowed(Comments) && xfdf_features(xfdf).is_some_and(|kinds| kinds.iter().all(allowed)),
+        // Imported data needs comments for the comments it adds and form filling for the field values it sets
+        // (`import_features`).
+        Edit::ImportData { bytes, .. } => import_features(bytes).iter().all(allowed),
         other => allowed(simple_edit_feature(other)),
     }
 }
@@ -715,8 +789,6 @@ fn simple_edit_feature(edit: &Edit) -> Feature {
         Edit::AddMeasurement(_) | Edit::SetMeasurementScale { .. } => Measurement,
         Edit::AddCustomStamp { .. } => Stamps,
         Edit::ReplaceText { .. } => Markup,
-        // Comment data (XFDF, FDF); form data is gated by its command (form.import_data).
-        Edit::ImportData { .. } => Comments,
         Edit::SetFieldValue { .. } | Edit::ResetForm { .. } | Edit::SetFieldImage { .. } | Edit::XfaEvent { .. } => FormFill,
         Edit::SetFieldImageTarget { .. } => FormFill,
         Edit::AddField { .. }
@@ -784,6 +856,7 @@ fn simple_edit_feature(edit: &Edit) -> Feature {
         | Edit::SetAnnotationContents { .. }
         | Edit::ReplyToAnnotation { .. }
         | Edit::PasteComments { .. }
+        | Edit::ImportData { .. }
         | Edit::SetAnnotationStatus { .. }
         | Edit::EraseInk { .. }
         | Edit::MarkAnnotation { .. }

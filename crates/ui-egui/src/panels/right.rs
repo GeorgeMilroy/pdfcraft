@@ -55,6 +55,8 @@ pub fn panel_body(app: &mut PdfCraftApp, ui: &mut egui::Ui, cx: &mut BodyCx<'_>,
         let sig_offers = crate::sign_ui::PanelOffers::of(&app.profile);
         let a11y_offers = crate::a11y_ui::PanelOffers::of(&app.profile);
         let fix = a11y_offers.fix;
+        // free-pdf-sdk: Mark as comments, while the profile lets the differences be marked.
+        let compare_marks = crate::compare_ui::marks_allowed(&app.profile);
         match panel {
             RightPanel::Comments => {
                 if let Some(e) = crate::comments_panel::show(ui, doc, view, prefs, comment_gate, &mut result.nav) {
@@ -76,7 +78,7 @@ pub fn panel_body(app: &mut PdfCraftApp, ui: &mut egui::Ui, cx: &mut BodyCx<'_>,
                 }
                 result.edit = edit;
             }
-            RightPanel::Compare => compare_action = crate::compare_ui::panel(ui, compare, id),
+            RightPanel::Compare => compare_action = crate::compare_ui::panel(ui, compare, id, compare_marks),
             _ => {}
         }
     }

@@ -675,7 +675,13 @@ impl PreferencesDraft for Prefs<'_> {
         self.app.language = d.language;
         i18n::set_current(Lang::from_pref(&self.app.language));
         self.app.ui_scale = d.ui_scale;
-        crate::side_panels::set_tools_on_right(self.app, d.tools_right)?;
+        // free-pdf-sdk: a locked layout keeps the Tools panel on its side; the draft takes that side back, so the window
+        // doesn't apply it again.
+        if self.app.profile.lock_layout {
+            self.draft.tools_right = crate::side_panels::tools_on_right(self.app);
+        } else {
+            crate::side_panels::set_tools_on_right(self.app, d.tools_right)?;
+        }
         // free-pdf-sdk: the rail moves only to a side the profile lets it move to; otherwise the draft takes back the
         // side the rail keeps, so the window doesn't apply it again.
         let rail_side = if d.rail_right { DockSide::End } else { DockSide::Start };
@@ -776,7 +782,8 @@ impl Prefs<'_> {
             RowSpec::new("general.language", tl!("Interface language"), RowKind::choice(language, languages)),
             RowSpec::new("general.scale", tl!("Interface size"), RowKind::choice(scale, scales))
                 .help(tl!("Auto follows the system's text size. Pages always render at the display's full resolution.")),
-            choice_row("general.tools_side", tl!("Tools panel side"), d.tools_right, &side_table()),
+            // free-pdf-sdk: not in a locked layout, which keeps the Tools panel on its side.
+            choice_row("general.tools_side", tl!("Tools panel side"), d.tools_right, &side_table()).visible(!self.app.profile.lock_layout),
             // free-pdf-sdk: offered while the profile lets the rail move to both sides (`side_panels::rail_moves_to`).
             choice_row("general.rail_side", tl!("Navigation rail side"), d.rail_right, &side_table())
                 .visible([DockSide::Start, DockSide::End].into_iter().all(|side| crate::side_panels::rail_moves_to(self.app, side))),

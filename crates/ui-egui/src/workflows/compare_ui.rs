@@ -147,8 +147,14 @@ fn count_row(ui: &mut egui::Ui, colour: Color32, n: usize, kind: &str) {
     ListRow::new(text).icon(IconSpec::svg(IconId::new("square"))).hue(DataColor::new(colour), HueTarget::Icon).show(ui);
 }
 
-/// The Compare panel, a dock body.
-pub(crate) fn panel(ui: &mut egui::Ui, state: &Option<CompareState>, id: DocId) -> Option<PanelAction> {
+/// free-pdf-sdk: whether the profile lets the differences be marked as comments: the marks are notes (comments) and
+/// text highlights (markup), which a view-only profile refuses too.
+pub(crate) fn marks_allowed(profile: &crate::profile::UiProfile) -> bool {
+    profile.allows_feature(crate::features::Feature::Comments) && profile.allows_feature(crate::features::Feature::Markup)
+}
+
+/// The Compare panel, a dock body. free-pdf-sdk: Mark as comments shows only with `marks` ([`marks_allowed`]).
+pub(crate) fn panel(ui: &mut egui::Ui, state: &Option<CompareState>, id: DocId, marks: bool) -> Option<PanelAction> {
     let Some(s) = state.as_ref().filter(|s| s.new == id) else {
         Notice::new(Tone::Info, tl!("Compare this file with an older version: Compare files… in All tools.").to_string()).show(ui);
         return None;
@@ -179,7 +185,8 @@ pub(crate) fn panel(ui: &mut egui::Ui, state: &Option<CompareState>, id: DocId) 
             action = Some(PanelAction::SideBySide(side));
         }
         Row::new().show(ui, |ui, _| {
-            if Button::new(tl!("Mark as comments").to_string()).show(ui).clicked() {
+            // free-pdf-sdk: only while the profile lets the differences be marked.
+            if marks && Button::new(tl!("Mark as comments").to_string()).show(ui).clicked() {
                 action = Some(PanelAction::Mark);
             }
             if Button::new(tl!("Report…").to_string()).show(ui).clicked() {
@@ -298,6 +305,11 @@ impl PdfCraftApp {
                 self.shade_compare(index);
             }
             PanelAction::Mark => {
+                // free-pdf-sdk: nothing is marked while the profile refuses the marks (`marks_allowed`).
+                if !marks_allowed(&self.profile) {
+                    self.notify(tl!("Not allowed"));
+                    return;
+                }
                 // free-pdf-sdk: notes and text markup on the newer document, one step for the profile's undo log.
                 let depth = self.undo_depth(new);
                 let marked = self.session.mark_differences_of(old, new, &pages);

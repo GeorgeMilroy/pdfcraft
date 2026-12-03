@@ -38,7 +38,7 @@ pub(super) struct Shared<'a> {
     pub(super) refusal: Option<&'a Label>,
     /// The OK is filed and waits for the app's answer: nothing more can be accepted.
     pub(super) waiting: bool,
-    /// free-pdf-sdk: the profile allows JavaScript, which a custom calculation script is.
+    /// free-pdf-sdk: the profile allows JavaScript, which a custom calculation script and a Run a JavaScript action are.
     pub(super) scripts: bool,
 }
 
@@ -166,7 +166,7 @@ pub(super) fn body(ui: &mut egui::Ui, d: &mut FieldDraft, shared: Shared<'_>) ->
         FieldTab::Format => format_tab(ui, d),
         FieldTab::Validate => validate_tab(ui, d),
         FieldTab::Calculate => calculate_tab(ui, d, scripts),
-        FieldTab::Actions => actions_tab(ui, d),
+        FieldTab::Actions => actions_tab(ui, d, scripts),
         FieldTab::Options => options_tab(ui, d),
     });
     // Comb holds whichever tab set it.

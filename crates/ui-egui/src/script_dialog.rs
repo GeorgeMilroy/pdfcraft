@@ -422,7 +422,8 @@ impl PdfCraftApp {
                 },
                 Ok(InteractiveEvent::Complete(out)) => {
                     let id = pending.run.id;
-                    match self.session.finish_javascript(pending.run, out) {
+                    // free-pdf-sdk: the step the script takes, in the profile's undo log.
+                    match self.logged_script(id, |s| s.finish_javascript(pending.run, out)) {
                         Ok(out) => {
                             if let Some(i) = self.views.iter().position(|v| v.id == id)
                                 && let Some(info) = self.session.get(id).map(|d| d.info.clone())

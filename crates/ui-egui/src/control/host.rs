@@ -198,6 +198,10 @@ impl crate::PdfCraftApp {
     /// `ui.open`: opens a file as the user would; a failure replies with its error.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn open(&mut self, path: &str) -> Result<Value, String> {
+        // free-pdf-sdk: a profile that refuses opening files (File ▸ Open) opens none for the control channel either.
+        if !self.profile.allows_id("file.open") {
+            return Err("the profile doesn't allow opening files".into());
+        }
         match self.open_path(path) {
             crate::OpenOutcome::Opened => Ok(json!({ "opened": path, "password_prompt": self.password_prompt.is_some() })),
             crate::OpenOutcome::Focused => Ok(json!({ "opened": path, "focused": true })),

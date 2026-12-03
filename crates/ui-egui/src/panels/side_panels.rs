@@ -842,6 +842,11 @@ pub fn command(app: &mut PdfCraftApp, reset: bool, params: &Value) -> Result<Val
     if app.profile.locks_layout() && !allowed_when_locked(reset, params) {
         return Err("The panel layout is locked".into());
     }
+    // free-pdf-sdk: nor does the layout reset while the profile refuses its command (`ui.dock.reset`): the control
+    // channel's `ui.dock.reset` comes here without asking it.
+    if reset && !app.shows_command("ui.dock.reset") {
+        return Err("the profile doesn't allow resetting the panel layout".into());
+    }
     if reset {
         Arc::make_mut(&mut app.dock).replace(default_workspace(app.rail_side));
         return Ok(json!({ "side_panels": state(app) }));

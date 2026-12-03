@@ -315,7 +315,8 @@ impl PdfCraftApp {
 
     /// Run signature field `field`'s preSign scripts in document `doc` and keep the step pending.
     fn run_presign(&mut self, ctx: &egui::Context, doc: pdfcraft_engine::DocId, field: &str) {
-        match self.session.run_sign_event(doc, field, pdfcraft_engine::js::SignEvent::Before) {
+        // free-pdf-sdk: the step the preSign scripts take, in the profile's undo log.
+        match self.logged_script(doc, |s| s.run_sign_event(doc, field, pdfcraft_engine::js::SignEvent::Before)) {
             Ok(true) => {
                 self.presign = self.session.get(doc).map(|d| (doc, d.undo_depth()));
                 self.refresh_view_of(ctx, doc);
@@ -340,6 +341,8 @@ impl PdfCraftApp {
         }
         self.presign = None;
         if self.session.get(doc).is_some_and(|d| d.undo_depth() == depth) && self.session.undo(doc).is_ok() {
+            // free-pdf-sdk: the profile's undo log steps with the history, as Undo steps it, so Redo finds the step.
+            self.edit_log.entry(doc).or_default().stepped(true);
             self.refresh_view_of(ctx, doc);
         }
     }
@@ -556,7 +559,11 @@ impl PdfCraftApp {
             // Then its postSign scripts; what they change is a change after signing, to save.
             // What they say shows once signing is done, after the notice that it was saved.
             // The file is signed and saved by now: a postSign step that fails is said, not a failure.
-            let after = field.as_deref().and_then(|f| app.session.run_sign_event(doc_id, f, pdfcraft_engine::js::SignEvent::After).err());
+            // free-pdf-sdk: the step the postSign scripts take, in the profile's undo log.
+            let after = field.as_deref().and_then(|f| {
+                let event = pdfcraft_engine::js::SignEvent::After;
+                app.logged_script(doc_id, |s| s.run_sign_event(doc_id, f, event)).err()
+            });
             let said = app.session.take_js_output(doc_id);
             #[cfg(target_os = "macos")]
             crate::macos_association::repair(&path);
@@ -702,6 +709,8 @@ impl PdfCraftApp {
         let from = doc.name.clone();
         match self.session.open_revision(id, n) {
             Ok(new) => {
+                // free-pdf-sdk: the steps its open scripts took, in the profile's undo log.
+                self.log_script_steps(new, 0);
                 // The reading-colours preference is app-wide: the newly opened revision starts with it.
                 self.session.set_reading_colors(new, self.reading_colors);
                 let Some(doc) = self.session.get(new) else { return };
@@ -757,6 +766,8 @@ impl PdfCraftApp {
         let name = format!("{} (signed version)", Self::file_stem(&from));
         match self.session.open(format!("{name}.pdf"), None, std::sync::Arc::new(bytes), doc.password.clone().as_deref()) {
             Ok(new) => {
+                // free-pdf-sdk: the steps its open scripts took, in the profile's undo log.
+                self.log_script_steps(new, 0);
                 // The reading-colours preference is app-wide: the newly opened copy starts with it.
                 self.session.set_reading_colors(new, self.reading_colors);
                 let Some(doc) = self.session.get(new) else { return };
@@ -1127,5 +1138,48 @@ mod tests {
         import_app.process_picks(&egui::Context::default());
         assert!(out_pdf.exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// free-pdf-sdk: signing a dynamic form's box runs its postSign script once the signed copy is saved, as a step of
+    /// its own; under a profile that limits features Undo takes it back, as under the default profile. The box here has
+    /// no preSign script, so the postSign step is the only step of a form script in the profile's undo log.
+    #[test]
+    fn a_postsign_scripts_step_can_be_undone_under_a_feature_profile() {
+        use crate::profile::UiProfile;
+        let ctx = egui::Context::default();
+        let p12 = concat!(env!("CARGO_MANIFEST_DIR"), "/../sign/tests/data/ec-p256.p12");
+        let certificate = sign::pkcs12::open(&std::fs::read(p12).unwrap(), "test").unwrap().certificate;
+        let events = pdfcraft_xfa::fixtures::signing_events_template();
+        let template = events.lines().filter(|line| !line.contains("activity=\"preSign\"")).collect::<Vec<_>>().join("\n");
+        assert!(!template.contains("preSign") && template.contains("postSign"), "only the preSign script is left out");
+        let all = UiProfile { features: Some(crate::features::FeatureSet::all()), ..UiProfile::default() };
+        for profile in [UiProfile::default(), all] {
+            let dir = scratch();
+            let files = std::sync::Arc::new(craft::host::ScriptedFiles::answering([craft::host::Picked::Paths(vec![dir.join("signed.pdf")])]));
+            let host = craft::host::Host::builder(crate::APP_INFO).files(files).build();
+            let mut app = PdfCraftApp::for_unit_tests_on(std::sync::Arc::new(host));
+            app.set_profile(profile);
+            app.open_bytes(&ctx, "form.pdf", None, pdfcraft_xfa::fixtures::shell(&template)).unwrap();
+            let id = app.views[0].id;
+            let field = |app: &PdfCraftApp, name: &str| {
+                let suffix = format!(".{name}[0]");
+                let doc = app.session.get(id)?;
+                doc.form.iter().find(|f| f.name == name || f.name.ends_with(&suffix)).map(|f| (f.name.clone(), f.value.join(",")))
+            };
+            let (sign_box, _) = field(&app, "sign").unwrap();
+            app.start_signing(&ctx, 0, None, Some(sign_box), None);
+            let entry = app.add_digital_id(p12, &certificate);
+            let draft = app.sign_draft.as_mut().unwrap();
+            draft.selected = Some(entry);
+            draft.step = SignStep::SignAs;
+            draft.password = "test".into();
+            assert_eq!(app.finish_signing(&ctx), Ok(()));
+            app.process_picks(&ctx);
+            let after = |app: &PdfCraftApp| field(app, "after").map(|(_, value)| value);
+            assert_eq!(after(&app).as_deref(), Some("done"), "signed and saved, then the postSign script ran; {:?}", app.posted_notices);
+            app.undo(&ctx);
+            assert_eq!(after(&app).as_deref(), Some(""), "undone; {:?}", app.posted_notices);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }

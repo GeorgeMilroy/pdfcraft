@@ -126,7 +126,9 @@ pub(crate) struct PrintTasks {
     #[cfg(target_arch = "wasm32")]
     web_failed: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     /// The last browser print's PDF and name, for that fallback.
-    #[cfg(target_arch = "wasm32")]
+    // free-pdf-sdk: the unit tests have it too, so they can test the fallback's profile gate (`web_print_failed`) off
+    // the browser.
+    #[cfg(any(target_arch = "wasm32", test))]
     web_last: Option<(String, std::sync::Arc<Vec<u8>>)>,
 }
 
@@ -152,6 +154,9 @@ impl PrintTasks {
                 papers_cache: std::collections::HashMap::new(),
                 listed: Vec::new(),
                 wake,
+                // free-pdf-sdk: the unit tests run the browser print's fallback, so they keep its PDF here too.
+                #[cfg(test)]
+                web_last: None,
             }
         }
         #[cfg(target_arch = "wasm32")]
@@ -682,8 +687,16 @@ impl PdfCraftApp {
 
     /// The browser wouldn't print (a sandboxed frame, a picture it couldn't decode): offer the
     /// print-ready PDF as a download instead, so the work isn't lost.
-    #[cfg(target_arch = "wasm32")]
+    // free-pdf-sdk: the unit tests build it too, so they can test the profile's gate below off the browser.
+    #[cfg(any(target_arch = "wasm32", test))]
     fn web_print_failed(&mut self, error: &str) {
+        // free-pdf-sdk: the print-ready PDF is the copy Print ▸ Save as PDF writes, so without Download none leaves:
+        // the notice says only what went wrong, and the PDF isn't kept for a later failure.
+        if !self.profile.allows_feature(crate::features::Feature::Download) {
+            self.print_tasks.web_last = None;
+            self.notify_error(error);
+            return;
+        }
         let Some((name, pdf)) = self.print_tasks.web_last.take() else {
             self.notify_error(error);
             return;
@@ -829,6 +842,31 @@ mod tests {
 
     /// A paper box as the dialog might draw it.
     const PANE: Option<egui::Vec2> = Some(egui::vec2(296.0, 356.0));
+
+    /// free-pdf-sdk: when the browser won't print, the print-ready PDF is downloaded instead only where the profile
+    /// allows Download, as Print ▸ Save as PDF is. Without it no copy leaves and the notice says only what went
+    /// wrong; the default profile downloads it, as pdfcraft ships.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_browser_print_that_fails_downloads_its_pdf_only_where_the_profile_allows_download() {
+        use crate::features::{Feature, FeatureSet};
+        use crate::profile::UiProfile;
+        let error = "the print page didn't load";
+        let mut no_download = FeatureSet::all();
+        no_download.remove(Feature::Download);
+        for (profile, downloads) in [(UiProfile::default(), true), (UiProfile { features: Some(no_download), ..UiProfile::default() }, false)] {
+            let files = Arc::new(craft::host::ScriptedFiles::new());
+            let host = craft::host::Host::builder(crate::APP_INFO).files(files.clone()).build();
+            let mut app = PdfCraftApp::for_unit_tests_on(Arc::new(host));
+            app.set_profile(profile);
+            app.print_tasks.web_last = Some(("report.pdf".to_string(), Arc::new(b"%PDF-1.7".to_vec())));
+            let before = files.written().len();
+            app.web_print_failed(error);
+            assert_eq!(files.written().len(), before + usize::from(downloads), "{:?}", app.last_notice);
+            assert_eq!(app.last_notice.as_deref() == Some(error), !downloads, "{:?}", app.last_notice);
+            assert!(app.print_tasks.web_last.is_none(), "the PDF isn't kept for a later failure");
+        }
+    }
 
     #[test]
     fn current_page_preview_uses_positions_and_selection_guards() {
