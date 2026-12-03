@@ -245,6 +245,10 @@ impl PdfCraftApp {
     /// what only the app knows. Read mode can't be left in a view-only profile, the palette
     /// belongs to the search box, and the page grid is for changing pages.
     pub(crate) fn shows_command(&self, id: &str) -> bool {
+        // Cut, Paste and Delete act on what is selected (pages, objects, comments): they show as their menu items do.
+        if matches!(id, crate::menus::CUT | crate::menus::PASTE | crate::menus::DELETE) {
+            return self.menu_allows(id);
+        }
         self.profile.allows_id(id)
             && match id {
                 "view.read_mode" => !self.profile.read_only,

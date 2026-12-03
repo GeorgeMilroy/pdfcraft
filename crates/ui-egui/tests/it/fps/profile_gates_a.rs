@@ -512,3 +512,24 @@ fn recent_files_on_home_need_file_open() {
     assert!(recent(UiProfile::default()));
     assert!(!recent(hiding(&["file.open"])));
 }
+
+/// The title bar's theme button (`app.theme`) steps to the next theme mode the profile allows, as View ▸ Display theme
+/// offers only those, and to none when the profile allows none.
+#[test]
+fn the_theme_button_steps_to_the_next_mode_the_profile_allows() {
+    use craft::theme::ModeChoice;
+    for (profile, next) in [(UiProfile::default(), ModeChoice::Dark), (hiding(&["view.theme.dark"]), ModeChoice::System)] {
+        let mut h = harness(profile);
+        h.state_mut().set_theme_preference(ModeChoice::Light);
+        h.run_steps(2);
+        h.get_by_role_and_label(Role::Button, "Display theme: Light gray").click();
+        h.run_steps(3);
+        assert_eq!(h.state().theme_preference, next);
+    }
+    // With every mode hidden, its command changes nothing.
+    let mut h = harness(hiding(&["view.theme.system", "view.theme.light", "view.theme.dark"]));
+    h.state_mut().set_theme_preference(ModeChoice::Light);
+    crate::support::fire_menu(&mut h, craft::menu::ThemeChoice::NextMode.command());
+    h.run_steps(2);
+    assert_eq!(h.state().theme_preference, ModeChoice::Light, "no mode to step to");
+}
