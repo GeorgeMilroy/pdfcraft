@@ -443,7 +443,7 @@ impl PdfCraftApp {
     /// grid's and, in Edit a PDF, the selected objects' (content editing), Delete removes what is
     /// selected (each removal is checked again where it happens), and the zoom and view rotation
     /// keys belong to the viewer.
-    fn menu_allows(&self, id: &str) -> bool {
+    pub(crate) fn menu_allows(&self, id: &str) -> bool {
         let profile = &self.profile;
         // A white-label brand may leave the community links out of Help (crate::brand).
         if profile.hides(id) || (!crate::brand::current().community_links && pdfcraft_engine::links::for_command(id).is_some()) {
@@ -674,6 +674,22 @@ mod tests {
                 "{id} runs something"
             );
         }
+    }
+
+    /// free-pdf-sdk: a profile that allows every feature shows the menus and the catalog's commands (the Keyboard
+    /// shortcuts list, the title bar's theme button) as pdfcraft ships them: no id drops out for want of a feature.
+    #[test]
+    fn a_profile_with_every_feature_shows_what_pdfcraft_ships() {
+        let (mut app, ctx) = app(&["a.pdf"]);
+        let catalog = crate::commands::catalog::shared_catalog(false).expect("the catalog builds");
+        let menus = |app: &PdfCraftApp| linux(app, &ctx).items().iter().map(|it| it.command.key()).collect::<Vec<_>>();
+        let shown = |app: &PdfCraftApp| catalog.defs().iter().map(|d| d.command.id.clone()).filter(|id| app.shows_command(id)).collect::<Vec<_>>();
+        let (shipped_menus, shipped_commands) = (menus(&app), shown(&app));
+        assert!(shipped_commands.iter().any(|id| id == "bookmark.expand_all"), "the catalog's own commands are listed");
+        app.profile = crate::profile::UiProfile { features: Some(crate::features::FeatureSet::all()), ..crate::profile::UiProfile::default() };
+        assert_eq!(menus(&app), shipped_menus);
+        assert_eq!(shown(&app), shipped_commands);
+        assert!(app.profile.allows_id(&craft::menu::ThemeChoice::NextMode.command().id), "the title bar's theme button");
     }
 
     #[test]

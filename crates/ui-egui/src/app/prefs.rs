@@ -662,4 +662,16 @@ impl PdfCraftApp {
             ModeChoice::Dark => "view.theme.dark",
         })
     }
+
+    /// free-pdf-sdk: the mode the title bar's theme button (`app.theme`) steps to: the next of System, Light and Dark,
+    /// in pdfcraft's order, that the profile allows ([`Self::allows_theme_mode`]). That is the current mode again when
+    /// it is the only one allowed, and `None` when the profile allows none.
+    pub(crate) fn next_theme_mode(&self) -> Option<ModeChoice> {
+        let step = |mode: ModeChoice| match mode {
+            ModeChoice::System => ModeChoice::Light,
+            ModeChoice::Light => ModeChoice::Dark,
+            ModeChoice::Dark => ModeChoice::System,
+        };
+        std::iter::successors(Some(step(self.theme_preference)), |mode| Some(step(*mode))).take(3).find(|mode| self.allows_theme_mode(*mode))
+    }
 }

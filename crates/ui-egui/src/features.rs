@@ -308,9 +308,23 @@ pub fn command_feature(id: &str) -> Option<Feature> {
         | "prepress.marks"
         | "prepress.marks.remove"
         | "prepress.output_preview"
-        | "search.index" => App,
-        "app.preferences" | "ui.dock.reset" | "view.theme" | "view.theme.dark" | "view.theme.light" | "view.theme.system" => Preferences,
-        "bookmark.add" | "bookmark.from_structure" | "bookmark.from_text_styles" => Bookmarks,
+        | "search.index"
+        // The Window menu's open documents, and the recent files' placeholder.
+        | "window.document"
+        | "file.no_recent" => App,
+        "app.preferences"
+        | "ui.dock.reset"
+        | "view.theme"
+        | "view.theme.dark"
+        | "view.theme.light"
+        | "view.theme.system"
+        // The title bar's theme button (craft's ThemeChoice), unpinning a Home tool, and the side the navigation
+        // rail docks on.
+        | "app.theme"
+        | "home.unpin_tool"
+        | "view.rail.left"
+        | "view.rail.right" => Preferences,
+        "bookmark.add" | "bookmark.from_structure" | "bookmark.from_text_styles" | "bookmark.paste" => Bookmarks,
         "comment.arrow" | "comment.circle" | "comment.cloud" | "comment.line" | "comment.polygon" | "comment.polyline" | "comment.square" => Shapes,
         "comment.attach" | "comment.callout" | "comment.copy" | "comment.export" | "comment.freetext" | "comment.hide_all" | "comment.import"
         | "comment.list" | "comment.note" | "comment.paste" | "comment.summarize" => Comments,
@@ -357,6 +371,7 @@ pub fn command_feature(id: &str) -> Option<Feature> {
         | "form.add.text"
         | "form.add.text_table"
         | "form.calculation_order"
+        | "form.calculation_order.back"
         | "form.detect"
         | "form.field.properties"
         | "form.prepare"
@@ -433,7 +448,24 @@ pub fn command_feature(id: &str) -> Option<Feature> {
         | "view.next_page"
         | "view.previous_page"
         | "view.full_screen_with_menu_bar"
-        | "view.rulers" => Viewer,
+        | "view.rulers"
+        // The catalog's own commands that only show or move around: Fit to height and the rail's fit toggle, a side
+        // panel (`{"panel": name}`, which shows_panel judges), the All tools pane's expand, collapse and back, a tool
+        // group (`{"group": id}`, which shows_tool_group judges), opening and closing bookmark groups, the layers'
+        // initial visibility, Select all, and Quit (the window's, as closing it is).
+        | "view.zoom.fit_height"
+        | "view.fit_toggle"
+        | "view.panel"
+        | "tools.expand"
+        | "tools.collapse"
+        | "tools.all"
+        | "tool.group"
+        | "bookmark.expand_all"
+        | "bookmark.collapse_all"
+        | "bookmark.expand_level"
+        | "layers.reset_visibility"
+        | "edit.select_all"
+        | "app.quit" => Viewer,
         "view.palette" => Palette,
         _ => return None,
     };
@@ -788,6 +820,25 @@ mod tests {
                         assert!(command_feature(a).is_some(), "catalogue action {a} has no feature");
                     }
                 }
+            }
+        }
+    }
+
+    /// The catalog's own commands (buttons, rows and menu items the app runs itself, with no registry entry) are
+    /// placed too: an id with no feature fails closed under a profile that lists features, so even one that allows
+    /// every feature would lose it. Cut, Paste and Delete show as their menu items do (`shows_command`).
+    #[test]
+    fn every_catalog_command_has_a_feature() {
+        use crate::menus::{CUT, DELETE, PASTE};
+        for mac in [false, true] {
+            let catalog = crate::commands::catalog::shared_catalog(mac).expect("the catalog builds");
+            for def in catalog.defs() {
+                let id = def.command.id.as_str();
+                let menu_item = [CUT, PASTE, DELETE].contains(&id);
+                assert!(
+                    pdfcraft_engine::commands::command(id).is_some() || menu_item || command_feature(id).is_some(),
+                    "catalog command {id} has no feature"
+                );
             }
         }
     }

@@ -91,7 +91,9 @@ impl PdfCraftApp {
         if id == crate::viewer_prefs::TOGGLE && self.ocr_verify.open {
             return;
         }
-        if self.run_catalog_command(ctx, fired) {
+        // free-pdf-sdk: one of the catalog's own commands that the profile refuses goes on to the registry, which runs
+        // nothing the profile refuses.
+        if !self.refuses_catalog_command(fired) && self.run_catalog_command(ctx, fired) {
             return;
         }
         // In Organize the clipboard rows and keys are the picked pages' (the catalog enables them as
@@ -134,6 +136,20 @@ impl PdfCraftApp {
         if let Some(spec) = commands::command(id) {
             let why = self.disabled_reason(spec);
             self.notify(why);
+        }
+    }
+
+    /// free-pdf-sdk: whether the profile refuses one of the catalog's own commands that [`Self::run_catalog_command`]
+    /// runs: moving the rail is part of the layout a locked profile keeps, unpinning a Home tool is a preference (as
+    /// pinning is), switching the theme too (as View > Display theme is), and Preferences on a page and a recent file
+    /// follow their commands.
+    fn refuses_catalog_command(&self, fired: &Fired) -> bool {
+        match fired.command.id.as_str() {
+            "view.rail.left" | "view.rail.right" => self.profile.lock_layout,
+            "home.unpin_tool" => !self.profile.allows_id("app.preferences"),
+            "app.theme" => !self.profile.allows_id("app.theme"),
+            id @ ("app.preferences" | "file.open_recent") => !self.shows_command(id),
+            _ => false,
         }
     }
 
@@ -189,8 +205,7 @@ impl PdfCraftApp {
                     v.view.fit = fit;
                 }
             }
-            // Moving the rail is part of the layout a locked profile keeps.
-            "view.rail.left" | "view.rail.right" if !self.profile.lock_layout => {
+            "view.rail.left" | "view.rail.right" => {
                 use craft::behavior::DockSide;
                 let side = if id == "view.rail.left" { DockSide::Start } else { DockSide::End };
                 if let Err(e) = crate::side_panels::set_rail_side(self, side) {
@@ -199,27 +214,23 @@ impl PdfCraftApp {
             }
             "home.unpin_tool" => {
                 // PLAN: assumed params `{ "tool": <group id> }` and `PdfCraftApp::unpin_tool(&mut self, &str)` (pdf-chrome-w9).
-                // free-pdf-sdk: unpinning is a preference, as pinning is.
-                if self.profile.allows_id("app.preferences")
-                    && let Some(tool) = fired.command.params.get("tool").and_then(|t| t.as_str())
-                {
+                if let Some(tool) = fired.command.params.get("tool").and_then(|t| t.as_str()) {
                     let tool = tool.to_string();
                     self.unpin_tool(&tool);
                 }
             }
             // A row that opens Preferences on one of its pages (the theme button's Appearance settings…).
-            "app.preferences" if fired.command.params.get("tab").is_some() && self.shows_command("app.preferences") => {
+            "app.preferences" if fired.command.params.get("tab").is_some() => {
                 if let Some(page) = fired.command.params.get("tab").and_then(serde_json::Value::as_str) {
                     self.open_preferences_at(page);
                 }
             }
+            // free-pdf-sdk: the next mode the profile allows, in pdfcraft's order (`next_theme_mode`); none when it
+            // allows none.
             "app.theme" => {
-                let next = match self.theme_preference {
-                    ModeChoice::System => ModeChoice::Light,
-                    ModeChoice::Light => ModeChoice::Dark,
-                    ModeChoice::Dark => ModeChoice::System,
-                };
-                self.set_theme_preference(next);
+                if let Some(next) = self.next_theme_mode() {
+                    self.set_theme_preference(next);
+                }
             }
             "tools.expand" => self.expand_all_tools(ctx),
             "tools.collapse" => self.all_tools_full = false,
@@ -257,7 +268,7 @@ impl PdfCraftApp {
                     self.active = Some(i);
                 }
             }
-            "file.open_recent" if crate::menus::param_index(&fired.command).is_some() && self.shows_command("file.open_recent") => {
+            "file.open_recent" if crate::menus::param_index(&fired.command).is_some() => {
                 let path = crate::menus::param_index(&fired.command).and_then(|i| self.recent.get(i)).map(|r| r.path.clone());
                 if let Some(path) = path {
                     self.open_recent(&path);
