@@ -439,6 +439,7 @@ impl PdfCraftApp {
             script_failure_shown: None,
             script_shown: None,
             posted_notices: Vec::new(),
+            last_notice: None,
             last_edit_refusal: None,
             notices: craft::ui::notices::NoticeCenter::new(),
             progress_requests: Vec::new(),
@@ -729,6 +730,9 @@ impl PdfCraftApp {
 
     /// Show `msg` as a notice.
     pub fn notify(&mut self, msg: impl Into<String>) {
+        let msg = msg.into();
+        // free-pdf-sdk: kept for an embedding host (`last_notice`).
+        self.last_notice = Some(msg.clone());
         self.posted_notices.push(craft::ui::notices::PostedNotice::new(msg));
     }
 
