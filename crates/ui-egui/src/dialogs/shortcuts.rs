@@ -33,9 +33,10 @@ fn keymap(ctx: &egui::Context, shown: &dyn Fn(&str) -> bool) -> Keymap {
 }
 
 /// free-pdf-sdk: the catalog's commands the window lists, in catalog order: those `shown` (the profile shows them; the
-/// others' keys don't run).
+/// others' keys don't run), and the community links only while the brand keeps them (crate::brand), as Help does.
 fn shown_defs<'d>(defs: &'d [CommandDef], shown: &'d dyn Fn(&str) -> bool) -> impl Iterator<Item = &'d CommandDef> {
-    defs.iter().filter(move |def| shown(&def.command.id))
+    let community = crate::brand::current().community_links;
+    defs.iter().filter(move |def| shown(&def.command.id) && (community || pdfcraft_engine::links::for_command(&def.command.id).is_none()))
 }
 
 /// free-pdf-sdk: the ids of the commands [`keymap`] lists with `shown`, in catalog order.

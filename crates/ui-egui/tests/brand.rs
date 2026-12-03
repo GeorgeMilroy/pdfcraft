@@ -40,14 +40,7 @@ fn no_pdfcraft(h: &Harness<'_, PdfCraftApp>, place: &str) {
 
 #[test]
 fn a_custom_brand_names_the_app_and_drops_the_marks() {
-    brand::set(acme());
-    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(|cc| {
-        install_runtime(&cc.egui_ctx);
-        let mut app = new_app();
-        app.set_option(&egui::Context::default(), "language", "en").unwrap();
-        app
-    });
-    h.run_steps(4);
+    let mut h = acme_app();
     // Home: the welcome line, no community card, no Discord button in the title bar.
     assert!(h.query_by_label("Welcome to Acme PDF").is_some(), "home greets with the brand name");
     no_trademarks(&h, "home");
@@ -109,6 +102,62 @@ fn a_custom_brand_names_the_app_and_drops_the_marks() {
     h.run_steps(4);
     no_trademarks(&h, "German home");
     no_pdfcraft(&h, "German home");
+}
+
+#[test]
+fn keyboard_shortcuts_list_no_community_link() {
+    let mut h = acme_app();
+    // The window lists the catalog's commands, those without keys too, and its search finds a command by its id: no
+    // community link's row shows.
+    for l in pdfcraft_engine::links::LINKS {
+        search_shortcuts(&mut h, l.command);
+        no_trademarks(&h, l.command);
+    }
+    // The same search, in a window opened afresh as each of those was, finds Keyboard shortcuts by its id: the ids were
+    // searched for.
+    search_shortcuts(&mut h, "help.shortcuts");
+    assert!(h.query_all_by_label_contains("Keyboard shortcuts: ").next().is_some(), "the search finds a command by its id");
+}
+
+#[test]
+fn preferences_name_no_artcraft_theme_and_keep_the_display_theme() {
+    use craft::theme::ModeChoice;
+    use egui::accesskit::Role;
+    let mut h = acme_app();
+    h.state_mut().open_preferences();
+    h.run_steps(4);
+    // The framework's Appearance page names the built-in ArtCraft theme on its chips: it is left out.
+    assert_eq!(h.query_all_by_label_contains("ArtCraft").count(), 0, "Preferences names ArtCraft");
+    // The display theme stays, as a row of the page: Dark gray picked there is the app's theme.
+    assert_ne!(h.state().theme_preference, ModeChoice::Dark, "the theme to pick is not the app's already");
+    // Preferences is one scrolling page: bring the row into view first (a segment doesn't scroll itself into view).
+    h.get_by_role_and_label(Role::RadioGroup, "Display theme").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::RadioGroup, "Display theme").get_by_role_and_label(Role::RadioButton, "Dark gray").click();
+    h.run_steps(3);
+    assert_eq!(h.state().theme_preference, ModeChoice::Dark);
+}
+
+/// The app on Home under the acme brand, in English, after a few frames.
+fn acme_app() -> Harness<'static, PdfCraftApp> {
+    brand::set(acme());
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(|cc| {
+        install_runtime(&cc.egui_ctx);
+        let mut app = new_app();
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        app
+    });
+    h.run_steps(4);
+    h
+}
+
+/// Opens Help ▸ Keyboard shortcuts afresh and searches it for `query`.
+fn search_shortcuts(h: &mut Harness<'static, PdfCraftApp>, query: &str) {
+    let ctx = h.ctx.clone();
+    assert!(h.state_mut().execute(&ctx, "help.shortcuts"));
+    h.run_steps(3);
+    h.get_by_label("Search:").type_text(query);
+    h.run_steps(3);
 }
 
 fn set_option(h: &mut Harness<'static, PdfCraftApp>, key: &str, value: &str) {

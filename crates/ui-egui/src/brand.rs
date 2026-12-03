@@ -156,6 +156,14 @@ pub fn current() -> Arc<Brand> {
     }
 }
 
+/// free-pdf-sdk: whether the brand in use is a white-label one, which keeps ArtCraft's name out of the interface
+/// (docs/brand/LICENSE-brand.txt): it names the app otherwise, or it leaves out the community links, which name ArtCraft.
+/// The default brand does neither.
+pub(crate) fn white_label() -> bool {
+    let brand = current();
+    brand.renames() || !brand.community_links
+}
+
 /// `s` as the current brand shows it. With the default brand, or when `s` doesn't name PdfCraft,
 /// this is `s` itself. Otherwise it is the renamed string, kept for the rest of the app's life
 /// so it can be borrowed like a catalog entry (bounded by [`MAX_INTERNED`]; past it, `s`).

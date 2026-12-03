@@ -977,6 +977,8 @@ fn export_csv(app: &mut PdfCraftApp) {
                 )
             });
             let request = PickRequest::save("measurements").file_name("measurements.csv").filter("CSV", &["csv"]);
+            // free-pdf-sdk: written only while the profile still allows exporting measurements.
+            app.next_pick_for("measure.export");
             app.pick_file(request, None, move |app: &mut PdfCraftApp, _: &egui::Context, picked: Picked| {
                 let Some(path) = picked.first_path() else { return };
                 // Through the files service whatever the answer: it holds an agent's export to the agent folders, also when

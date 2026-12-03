@@ -67,7 +67,8 @@ pub struct UiProfile {
     /// Leave out catalogue entries that are not available yet (planned for a later milestone or
     /// needing a provider), instead of listing them with their milestone.
     pub hide_planned: bool,
-    /// Panels can't be moved, floated, closed from their tab or rearranged.
+    /// Panels can't be moved, floated, closed from their tab or rearranged. A profile that
+    /// refuses Preferences keeps them in place too ([`Self::locks_layout`]).
     pub lock_layout: bool,
     /// Whether links to web pages (URI actions) may open, after the usual prompt; `None` keeps
     /// the app's behaviour (they may).
@@ -198,6 +199,15 @@ impl UiProfile {
     /// Whether documents may be saved.
     pub fn allows_save(&self) -> bool {
         !self.read_only && self.allows_feature(Feature::Save) && !(self.hides("file.save") && self.hides("file.save_as"))
+    }
+
+    /// Whether the panels keep their places: none moves, floats or closes from its tab, by
+    /// hand or through the control channel. A locked layout ([`Self::lock_layout`]) keeps
+    /// them, and so does a profile that refuses Preferences ([`Feature::Preferences`]): the
+    /// panel layout and its reset belong to Preferences, so a layout changed without it
+    /// could not be reset.
+    pub fn locks_layout(&self) -> bool {
+        self.lock_layout || !self.allows_feature(Feature::Preferences)
     }
 }
 

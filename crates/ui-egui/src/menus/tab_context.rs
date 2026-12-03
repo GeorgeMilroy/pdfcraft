@@ -74,6 +74,10 @@ impl crate::PdfCraftApp {
     }
 
     pub(crate) fn tab_action(&mut self, ctx: &egui::Context, action: Action) {
+        // free-pdf-sdk: an action the profile refuses does nothing, whichever menu row, button or tab asked for it.
+        if !self.allows_tab_action(&action) {
+            return;
+        }
         match action {
             Action::Close(tab) => {
                 if let Some(i) = self.tab_with_key(tab) {
@@ -152,6 +156,25 @@ impl crate::PdfCraftApp {
                 }
             }
             Action::Rename(id) => self.start_rename(ctx, id),
+        }
+    }
+
+    /// free-pdf-sdk: whether the profile allows `action`, as the tab menu offers its rows: closing tabs (a group's
+    /// too) needs `file.close`, reopening one `file.open`, split view `view.split`, renaming a tab's file what Rename
+    /// needs ([`Self::allows_rename`]), and the rest arranges tabs or shows their files: the app feature.
+    fn allows_tab_action(&self, action: &Action) -> bool {
+        match action {
+            Action::Close(_) | Action::CloseOthers(_) | Action::CloseToRight(_) | Action::CloseGroup(_) => self.profile.allows_id("file.close"),
+            Action::Reopen => self.profile.allows_id("file.open"),
+            Action::Split { .. } => self.profile.allows_id("view.split"),
+            Action::Rename(_) => self.allows_rename(),
+            Action::Duplicate(_)
+            | Action::TogglePin(_)
+            | Action::AddToNewGroup(_)
+            | Action::AddToGroup { .. }
+            | Action::RemoveFromGroup(_)
+            | Action::Ungroup(_)
+            | Action::Reveal(_) => self.profile.allows_feature(crate::features::Feature::App),
         }
     }
 }

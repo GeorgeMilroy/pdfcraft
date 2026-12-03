@@ -232,7 +232,8 @@ impl PdfCraftApp {
         if let Some(dialog) = self.prompts.delete_pages {
             if let Some(go) = proceeded(self.dialogs.take_by_id::<StandardPrompt>(dialog)) {
                 self.prompts.delete_pages = None;
-                if go {
+                // free-pdf-sdk: an answer taken after a profile change that refuses deleting pages deletes nothing.
+                if go && self.proceed_allowed("page.delete") {
                     self.confirm_delete_pages(ctx);
                 } else {
                     self.delete_pages_draft = None;

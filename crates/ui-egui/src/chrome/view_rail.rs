@@ -49,14 +49,20 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui, top: bool) {
     let shows = |id: &str| app.shows_command(id);
     let (previous_view, next_view) = (navigation && shows("view.previous_view"), navigation && shows("view.next_view"));
     let display_rows: Vec<&str> = DISPLAY_ROWS.into_iter().filter(|id| shows(id)).collect();
-    let rail_move = !app.profile.lock_layout;
+    // free-pdf-sdk: the fit toggle is a command of its own (`view.fit_toggle`), shown while the profile allows it.
+    let fit_toggle = shows("view.fit_toggle");
+    // free-pdf-sdk: the dock side button moves the rail to the other side: shown while the profile lets the rail move
+    // there (its command shown, which a locked layout refuses).
+    let rail_move = crate::side_panels::rail_moves_to(app, if rail_on_right { DockSide::Start } else { DockSide::End });
+    // free-pdf-sdk: so do the buttons that move these controls between the rail and the bar above the document.
+    let controls_move = crate::side_panels::rail_controls_move_to(app, !top);
     let Some(view) = app.views.get_mut(index) else { return };
     let current = view.current();
     // Without a current page there is nothing to view or zoom.
     let Some(page) = doc.info.pages.get(current) else { return };
     let page_size = Size::new(f64::from(page.width.max(1.0)), f64::from(page.height.max(1.0)));
 
-    if top && rail_move {
+    if top && controls_move {
         // Keep the way back in the visible start of the row even at a narrow window width.
         let icon = if rail_on_right { "panel_right" } else { "panel_left" };
         IconButton::command(IconId::new(icon), "view.rail.in_rail").show(ui);
@@ -103,18 +109,22 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui, top: bool) {
     }
 
     if zoom_controls {
-        zoom_cluster(ui, view, page_size, field_size, &display_rows, top);
+        zoom_cluster(ui, view, page_size, field_size, &display_rows, fit_toggle, top);
     }
 
-    if rail_move && !top {
+    if (rail_move || controls_move) && !top {
         // Share one footer row so the additional action does not crowd the scrollable rail buttons.
         let (icon, side_command) = if rail_on_right { ("panel_left", "view.rail.left") } else { ("panel_right", "view.rail.right") };
         let row_height = Env::of(ui).tokens.size.control.md;
         let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_height), egui::Sense::hover());
         let left = egui::Rect::from_min_max(row.min, egui::pos2(row.center().x, row.bottom()));
         let right = egui::Rect::from_min_max(egui::pos2(row.center().x, row.top()), row.max);
-        IconButton::command(IconId::new(icon), side_command).show_at(ui, left);
-        IconButton::command(IconId::new("rows-3"), "view.rail.top").show_at(ui, right);
+        if rail_move {
+            IconButton::command(IconId::new(icon), side_command).show_at(ui, left);
+        }
+        if controls_move {
+            IconButton::command(IconId::new("rows-3"), "view.rail.top").show_at(ui, right);
+        }
     }
 }
 
@@ -164,7 +174,15 @@ fn page_box(ui: &mut Ui, view: &mut crate::DocView, labels: &[String], field_siz
 }
 
 /// Zoom, fit, rotation and the Page display menu; `top` lays them out in the bar above the document.
-fn zoom_cluster(ui: &mut Ui, view: &mut crate::DocView, page_size: Size, field_size: egui::Vec2, display_rows: &[&str], top: bool) {
+fn zoom_cluster(
+    ui: &mut Ui,
+    view: &mut crate::DocView,
+    page_size: Size,
+    field_size: egui::Vec2,
+    display_rows: &[&str],
+    fit_toggle: bool,
+    top: bool,
+) {
     // The percent suffix and three digits need the rail's full width, not an icon button's width.
     // In a row the field takes a fixed width, not what is left.
     let zoom_width = if top { field_size.x * 1.75 } else { ui.available_width() };
@@ -178,7 +196,10 @@ fn zoom_cluster(ui: &mut Ui, view: &mut crate::DocView, page_size: Size, field_s
     IconButton::command(IconId::new("zoom_in"), "view.zoom.in").show(ui);
     IconButton::command(IconId::new("zoom_out"), "view.zoom.out").show(ui);
     ToggleButton::command("view.full_screen").icon(IconId::new("monitor")).icon_only().show(ui);
-    IconButton::command(IconId::new("maximize_2"), "view.fit_toggle").label(crate::commands::control_label("view.fit_toggle")).show(ui);
+    // free-pdf-sdk: the fit toggle only while the profile allows its command (`fit_toggle`).
+    if fit_toggle {
+        IconButton::command(IconId::new("maximize_2"), "view.fit_toggle").label(crate::commands::control_label("view.fit_toggle")).show(ui);
+    }
     IconButton::command(IconId::new("rotate_cw"), "view.rotate.cw").show(ui);
 
     // The rows' marks come from the commands' checked state (the catalog), not from here.

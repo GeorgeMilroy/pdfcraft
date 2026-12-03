@@ -230,6 +230,9 @@ fn cloud_drive(folder: &str) -> String {
 impl PdfCraftApp {
     /// File ▸ Pin folder to Home…: choose a folder whose newest PDFs Home lists.
     pub fn pin_folder_dialog(&mut self) {
+        // free-pdf-sdk: pinned only while the profile still allows pinning folders.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.next_pick_for("file.pin_folder");
         #[cfg(not(target_arch = "wasm32"))]
         self.pick_first(PickRequest::folder("pin-folder").title(tl!("Pin a folder to Home").to_string()), None, |app, _, dir| {
             app.pin_folder(&dir.to_string_lossy());

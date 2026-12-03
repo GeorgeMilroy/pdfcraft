@@ -323,7 +323,9 @@ pub fn command_feature(id: &str) -> Option<Feature> {
         | "app.theme"
         | "home.unpin_tool"
         | "view.rail.left"
-        | "view.rail.right" => Preferences,
+        | "view.rail.right"
+        | "view.rail.top"
+        | "view.rail.in_rail" => Preferences,
         "bookmark.add" | "bookmark.from_structure" | "bookmark.from_text_styles" | "bookmark.paste" => Bookmarks,
         "comment.arrow" | "comment.circle" | "comment.cloud" | "comment.line" | "comment.polygon" | "comment.polyline" | "comment.square" => Shapes,
         "comment.attach" | "comment.callout" | "comment.copy" | "comment.export" | "comment.freetext" | "comment.hide_all" | "comment.import"
