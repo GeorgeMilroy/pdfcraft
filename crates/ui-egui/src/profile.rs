@@ -268,8 +268,9 @@ pub fn is_comment_edit(edit: &Edit) -> bool {
         | Edit::SetAnnotationPopup { .. }
         | Edit::SetAnnotationInfo { .. }
         | Edit::SetMeasurementScale { .. }
-        | Edit::ImportData { .. }
         | Edit::PasteComments { .. } => true,
+        // Imported data counts when it sets no field values (`features::import_features`).
+        Edit::ImportData { bytes, .. } => !features::import_features(bytes).contains(Feature::FormFill),
         Edit::Batch { edits, .. } => edits.iter().all(is_comment_edit),
         _ => false,
     }

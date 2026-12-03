@@ -400,6 +400,8 @@ impl Session {
             xfa_recent_removals: Default::default(),
             content_generation: 0,
             reload_generation: 0,
+            // free-pdf-sdk: no step taken yet.
+            steps_taken: 0,
             read_only_reason,
             form: Arc::new(form),
             marker_scan: OnceLock::new(),

@@ -219,6 +219,22 @@ pub(crate) fn is_xfa_data_file(text: &str) -> bool {
     !local.is_empty() && !matches!(local, "xfdf" | "fields" | "html" | "body")
 }
 
+/// free-pdf-sdk: whether importing `bytes` into an XFA form (`Edit::ImportData`) reads them as XFA data, as the import
+/// does: not a PDF, and a data file's text ([`decode_data_file`]) that [`is_xfa_data_file`] takes for one. That looks
+/// at the first 64 KiB of the text (all of it when that cut would split a character), skips 100 prolog items at most
+/// (the XML declaration, comments, processing instructions, and other `<!` items, each up to its first `>`) and reads
+/// what follows as the root's start tag: a local name other than `xfdf`, `fields`, `html` or `body` makes the file XFA
+/// data; an empty local name, or text there that doesn't start with `<` (as when the cut comes first), doesn't. So XFDF
+/// with a long prolog can be read as XFA data, as one behind the declaration and 100 comments `<!--c-->` is (the 101st
+/// item is taken for the root), or one whose start tag begins 2 to 4 bytes before the cut, which leaves `<x`, `<xf` or
+/// `<xfd`. The form then takes such XFDF as its data, replacing its fields' values, or refuses it (a root in a
+/// namespace, as XFDF's own makes it; or, in a form whose scripts run, a root other than the template's), and imports
+/// none of its comments. An embedding host's import gate asks this, so that it reads a file as the import does. A
+/// document without XFA imports every such file the usual way.
+pub fn reads_as_xfa_data(bytes: &[u8]) -> bool {
+    !bytes.starts_with(b"%PDF-") && matches!(decode_data_file(bytes), Some(Ok(text)) if is_xfa_data_file(&text))
+}
+
 /// The content type a picture is saved under, from its bytes: the kinds a laid-out form shows.
 pub(crate) fn image_content_type(bytes: &[u8]) -> Option<&'static str> {
     match pdfcraft_xfa::image::kind(bytes)? {

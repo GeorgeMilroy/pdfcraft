@@ -444,11 +444,14 @@ impl PdfCraftApp {
             let before: Option<(String, Vec<String>)> = self.views[i].session.forms.focus.as_ref().and_then(|e| {
                 crate::forms_ui::focused_field(e, &self.session.get(id)?.form).map(|f| (crate::forms_ui::draft_text(f), f.value.clone()))
             });
+            // free-pdf-sdk: the steps page actions and timers take, in the profile's undo log.
+            let depth = self.undo_depth(id);
             let run = if timers {
                 self.session.run_timers_while(id, now_ms, pdfcraft_engine::MAX_TIMER_RUNS, &mut within_frame)
             } else {
                 self.session.show_page(id, page, now_ms)
             };
+            self.log_script_steps(id, depth);
             if run.is_empty() {
                 continue;
             }
@@ -481,9 +484,14 @@ impl PdfCraftApp {
     /// Run document `id`'s catalog JavaScript for `event` (Will Save before a save, Will Print
     /// before printing) and show what it said. What it changed is part of what is saved or
     /// printed. A failing script is reported and the save or print still goes ahead.
-    pub(crate) fn run_document_actions(&mut self, ctx: &egui::Context, id: DocId, event: pdfcraft_engine::js::DocumentScriptEvent) {
+    // free-pdf-sdk: pub, so an embedding host's own Save runs the Will Save scripts as the app's does, their steps in
+    // the profile's undo log.
+    pub fn run_document_actions(&mut self, ctx: &egui::Context, id: DocId, event: pdfcraft_engine::js::DocumentScriptEvent) {
         let before = self.session.get(id).map(|d| d.edit_generation());
+        // free-pdf-sdk: the steps the scripts take, in the profile's undo log.
+        let depth = self.undo_depth(id);
         let out = self.session.run_document_actions(id, event);
+        self.log_script_steps(id, depth);
         if self.session.get(id).map(|d| d.edit_generation()) != before
             && let Some(i) = self.views.iter().position(|v| v.id == id)
             && let Some(info) = self.session.get(id).map(|d| d.info.clone())
@@ -524,8 +532,9 @@ impl PdfCraftApp {
         #[cfg(not(target_arch = "wasm32"))]
         self.start_ui_script(id, script, Some(field), identity);
         // The web build has no worker: the script runs here, and nobody can be asked.
+        // free-pdf-sdk: the step the script takes, in the profile's undo log.
         #[cfg(target_arch = "wasm32")]
-        match self.session.run_javascript_target(id, script, Some(field), identity) {
+        match self.logged_script(id, |s| s.run_javascript_target(id, script, Some(field), identity)) {
             Ok(o) => {
                 if let Some(i) = self.views.iter().position(|v| v.id == id)
                     && let Some(info) = self.session.get(id).map(|d| d.info.clone())
@@ -598,8 +607,9 @@ impl PdfCraftApp {
             let (zoom, current, highlight) = (view.zoom(), view.current(), view.session.highlight_fields);
             self.session.set_javascript_view(id, zoom * 100.0, highlight, current);
         }
+        // free-pdf-sdk: the step the script takes, in the profile's undo log.
         #[cfg(target_arch = "wasm32")]
-        match self.session.run_link_javascript(id, page, index, &[]) {
+        match self.logged_script(id, |s| s.run_link_javascript(id, page, index, &[])) {
             Ok(o) => {
                 if let Some(i) = self.views.iter().position(|v| v.id == id)
                     && let Some(info) = self.session.get(id).map(|d| d.info.clone())
@@ -653,7 +663,8 @@ impl PdfCraftApp {
             return;
         }
         self.js_console.log.push(format!("> {}", script.trim()));
-        match self.session.run_javascript(id, &script, None) {
+        // free-pdf-sdk: the step the script takes, in the profile's undo log.
+        match self.logged_script(id, |s| s.run_javascript(id, &script, None)) {
             Ok(o) => {
                 if let Some(info) = self.session.get(id).map(|d| d.info.clone()) {
                     self.views[i].document_changed(ctx, &info);

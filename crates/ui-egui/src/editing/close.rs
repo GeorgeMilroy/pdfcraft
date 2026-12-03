@@ -87,7 +87,8 @@ impl PdfCraftApp {
     /// The reversion itself, once the user confirmed it through the close guard's Revert question.
     pub fn revert_active(&mut self, ctx: &egui::Context) {
         let Some((_, id)) = self.active_ids() else { return };
-        match self.session.revert(id) {
+        // free-pdf-sdk: the steps the open action takes again, in the profile's undo log.
+        match self.logged_script(id, |s| s.revert(id)) {
             Ok(()) => {
                 // Revert discards uncommitted typing in every view of the reverted document.
                 // Clear focus without an exit script, which could change the just-reverted document.

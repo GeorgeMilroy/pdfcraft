@@ -32,7 +32,8 @@ pub struct FieldPropsDialog {
     held: HeldAnswer<FieldProps>,
     recent: RecentColours,
     pending_colour: Option<ColorRequest>,
-    /// free-pdf-sdk: the profile allows JavaScript, which a custom calculation script is (kept by [`finish`]).
+    /// free-pdf-sdk: the profile allows JavaScript, which a custom calculation script and a Run a JavaScript action are
+    /// (kept by [`finish`]).
     scripts: bool,
 }
 
@@ -117,6 +118,17 @@ pub(crate) fn finish(ctx: &egui::Context, app: &mut PdfCraftApp) {
         });
     }
     let Some(props) = filed else { return };
+    // free-pdf-sdk: whether OK writes a script the field doesn't have already. Without JavaScript that is refused as
+    // the profile refuses an edit (a script typed before the profile turned JavaScript off), and the dialog keeps what
+    // was typed.
+    let new_script = app.active_ids().and_then(|(_, id)| app.session.get(id)).is_some_and(|doc| writes_script(doc, &field, &props));
+    if !scripts && new_script {
+        app.notify(tl!("Not allowed"));
+        if let Some(dialog) = app.dialogs.get_mut::<FieldPropsDialog>() {
+            dialog.held.answer(Err(Label::from(tl!("The field properties could not be changed."))));
+        }
+        return;
+    }
 
     let form = |app: &PdfCraftApp| app.active_ids().and_then(|(_, id)| app.session.get(id)).map(|doc| doc.form.clone());
     // A rename also renames the field in the formulas that read it.
@@ -125,6 +137,15 @@ pub(crate) fn finish(ctx: &egui::Context, app: &mut PdfCraftApp) {
     // is appended after the group's own buttons, so its index changes.
     let object = before.as_ref().and_then(|all| all.iter().find(|f| f.name == field)?.widgets.get(widget).map(|w| w.obj));
     let applied = app.apply_edit(ctx, Edit::SetFieldProps { name: field.clone(), props: Box::new(props) });
+    // free-pdf-sdk: a step that wrote a script used JavaScript too: Undo and Redo of it then need that feature, as they
+    // do for a script edit.
+    if applied
+        && new_script
+        && let Some((_, id)) = app.active_ids()
+        && let Some(log) = app.edit_log.get_mut(&id)
+    {
+        log.also_used(crate::features::Feature::JavaScript);
+    }
     // A refused edit (its reason is in the notice) keeps the dialog open with what was typed, as the
     // several-fields dialog does, so nothing is lost meanwhile.
     let refused = !applied && app.active_ids().is_some();
@@ -155,6 +176,22 @@ pub(crate) fn finish(ctx: &egui::Context, app: &mut PdfCraftApp) {
     if let Some(dialog) = app.dialogs.get_mut::<FieldPropsDialog>() {
         dialog.held.answer(answer);
     }
+}
+
+/// free-pdf-sdk: whether `props` write a script that field `name` of `doc` doesn't have: a Run a JavaScript action other
+/// than one of its own, or a custom calculation script other than its own. Keeping a script, deleting it or replacing
+/// it with another action or calculation writes none.
+fn writes_script(doc: &pdfcraft_engine::Document, name: &str, props: &FieldProps) -> bool {
+    let new_action = props.actions.as_ref().is_some_and(|actions| {
+        let own = doc.field_actions(name);
+        actions.iter().any(|action| matches!(action, (_, pdfcraft_engine::FieldAction::JavaScript(_))) && !own.contains(action))
+    });
+    let own_script = doc.form.iter().find(|f| f.name == name).and_then(|f| f.actions.scripts.calculate.as_deref());
+    let new_calculation = match &props.calculate {
+        Some(pdfcraft_engine::form_scripts::Calculate::Custom(js)) => !js.trim().is_empty() && own_script != Some(js.as_str()),
+        _ => false,
+    };
+    new_action || new_calculation
 }
 
 impl StackDialog for FieldPropsDialog {

@@ -167,6 +167,8 @@ impl PdfCraftApp {
         if let Some((dialog, doc)) = self.prompts.full_screen {
             if let Some(allow) = proceeded(self.dialogs.take_by_id::<StandardPrompt>(dialog)) {
                 self.prompts.full_screen = None;
+                // free-pdf-sdk: an answer taken after a profile change that refuses full screen enters nothing.
+                let allow = allow && self.proceed_allowed("view.full_screen");
                 self.resolve_full_screen_prompt(doc, allow);
             } else if self.session.get(doc).is_none() {
                 // The document was closed before an answer: nothing to ask any more.

@@ -195,15 +195,27 @@ pub(super) fn validate_tab(ui: &mut egui::Ui, d: &mut FieldDraft) {
     }
 }
 
-pub(super) fn actions_tab(ui: &mut egui::Ui, d: &mut FieldDraft) {
+/// free-pdf-sdk: without `scripts` (the profile's JavaScript) the tab adds and edits no script: Run a JavaScript isn't
+/// offered and a script's row has no Edit. A field's scripts still show, and can be deleted or replaced by another
+/// action, as the Calculate tab lets another calculation replace a script.
+pub(super) fn actions_tab(ui: &mut egui::Ui, d: &mut FieldDraft, scripts: bool) {
     use pdfcraft_engine::FieldTrigger as T;
+    // free-pdf-sdk: without JavaScript, a script being written or edited is put down, and the new action starts on the
+    // first kind that is no script (Run a JavaScript is kind 0).
+    if !scripts && d.new_action.kind == 0 {
+        d.new_action.kind = 1;
+        d.new_action.text.clear();
+        d.editing = None;
+    }
     let editing = d.editing.is_some();
     Text::new(if editing { tl!("Edit Action") } else { tl!("Add an Action") }).show(ui);
     // Editing changes the script of one trigger's action: its trigger and kind stay.
     Stack::new().enabled(!editing).show(ui, |ui, _| {
         let triggers: Vec<Entry<T>> = T::ALL.iter().map(|tr| Entry::new(*tr, tl!(tr.label()))).collect();
         select_row(ui, "action-trigger", tl!("Select Trigger:"), &mut d.new_action.trigger, &triggers);
-        let kinds: Vec<Entry<usize>> = ACTION_KINDS.iter().enumerate().map(|(i, k)| Entry::new(i, tl!(k))).collect();
+        // free-pdf-sdk: Run a JavaScript only with JavaScript.
+        let kinds: Vec<Entry<usize>> =
+            ACTION_KINDS.iter().enumerate().filter(|(i, _)| scripts || *i != 0).map(|(i, k)| Entry::new(i, tl!(k))).collect();
         select_row(ui, "action-kind", tl!("Select Action:"), &mut d.new_action.kind, &kinds);
     });
     let a = &mut d.new_action;
@@ -264,7 +276,8 @@ pub(super) fn actions_tab(ui: &mut egui::Ui, d: &mut FieldDraft) {
             let delete = Label::from(crate::i18n::fmt(tl!("Delete {o}"), &[("o", tl!(tr.label()))]));
             let mut item =
                 ListRow::new(format!("{}: {summary}", tl!(tr.label()))).trailing_part(DELETE, TrailingFace::Strong(tl!("Delete").into()), delete);
-            if !editing && matches!(act, pdfcraft_engine::FieldAction::JavaScript(_)) {
+            // free-pdf-sdk: a script is edited only with JavaScript.
+            if scripts && !editing && matches!(act, pdfcraft_engine::FieldAction::JavaScript(_)) {
                 item = item.trailing_part(EDIT, TrailingFace::Strong(tl!("Edit").into()), tl!("Edit"));
             }
             item

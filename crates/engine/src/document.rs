@@ -39,6 +39,9 @@ pub struct Document {
     pub(crate) content_generation: u64,
     /// Changes when reload replaces this document while retaining its id.
     pub(crate) reload_generation: u64,
+    /// free-pdf-sdk: how many undo steps edits have taken since the document was opened. It never goes down, so it
+    /// tells a new step from an old one even when the full history drops its oldest step for the new one.
+    pub(crate) steps_taken: u64,
     /// Why the document cannot be edited (e.g. encryption), if so.
     pub read_only_reason: Option<String>,
     /// Interactive form fields of the current state (empty without a form).
@@ -671,6 +674,13 @@ impl Document {
     /// Whether `step` is still in this document's history, to undo or to redo.
     pub fn holds_step(&self, step: crate::HistoryStep) -> bool {
         self.editor.as_ref().is_some_and(|e| e.undo.iter().chain(&e.redo).any(|s| s.5 == step))
+    }
+
+    /// free-pdf-sdk: how many undo steps edits have taken since the document was opened. Unlike
+    /// [`Document::undo_depth`], it still grows when the history is full and drops its oldest step for the new one,
+    /// and Undo, Redo, saving and Revert leave it as it is.
+    pub fn steps_taken(&self) -> u64 {
+        self.steps_taken
     }
 
     /// What Undo would undo, in parts, for an interface that says it in another language.
