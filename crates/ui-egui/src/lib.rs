@@ -555,6 +555,13 @@ pub struct PdfCraftApp {
     /// Off, as pdfcraft ships: they say the picker couldn't show and save nothing. An embedding host whose page takes the
     /// files turns it on. A desktop file service is asked as before either way.
     pub save_picks_download: bool,
+    /// free-pdf-sdk: whether the web build makes the browser ask ("Leave site?") before a reload or a tab close loses
+    /// unsaved work or an open OCR review. On, as pdfcraft ships; an embedding host that warns about unsaved work
+    /// itself turns it off. Off from the first frame, the page gets no `beforeunload` listener from the app; turned
+    /// off later, a hold an earlier frame took is let go (`leave_hold`). The desktop build ignores it.
+    pub leave_prompt: bool,
+    /// free-pdf-sdk: whether the last frame told the browser to hold the page (`leave_hold`).
+    leave_held: bool,
     /// What an embedding host lets the interface do (view only, comments only, hidden commands).
     pub profile: profile::UiProfile,
     /// The features of each undoable step ([`editing::EditLog`]).

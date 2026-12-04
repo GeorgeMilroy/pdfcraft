@@ -983,3 +983,30 @@ fn a_new_documents_open_action_step_can_be_undone_under_a_feature_profile() {
         assert_eq!(note(&app), "", "undone; {:?}", app.posted_notices);
     }
 }
+
+/// free-pdf-sdk: the web build's "Leave site?" hold follows `leave_prompt`. On, as pdfcraft ships, every frame tells
+/// the browser whether work is at risk; off from the first frame, no frame tells it anything, so the page never gets
+/// the listener; turned off while the page is held, the next frame lets go and later ones tell it nothing.
+#[test]
+fn the_leave_prompt_holds_the_page_only_while_it_is_on() {
+    let ctx = egui::Context::default();
+    let rotate = || pdfcraft_engine::Edit::RotatePages { pages: vec![0], degrees: 90 };
+    let mut app = PdfCraftApp::for_unit_tests();
+    assert!(app.leave_prompt, "on, as pdfcraft ships");
+    app.open_bytes(&ctx, "doc.pdf", None, fox_pages_pdf()).unwrap();
+    assert_eq!(app.leave_hold(), Some(false), "nothing is unsaved yet");
+    assert!(app.apply_edit(&ctx, rotate()));
+    assert_eq!(app.leave_hold(), Some(true), "unsaved work holds the page");
+    assert_eq!(app.leave_hold(), Some(true), "every frame says so");
+    // The host turns the prompt off while the page is held.
+    app.leave_prompt = false;
+    assert_eq!(app.leave_hold(), Some(false), "the next frame lets go");
+    assert_eq!(app.leave_hold(), None, "later frames tell the browser nothing");
+    // Off from the first frame: no frame tells the browser anything, even with unsaved work.
+    let mut off = PdfCraftApp::for_unit_tests();
+    off.leave_prompt = false;
+    off.open_bytes(&ctx, "doc.pdf", None, fox_pages_pdf()).unwrap();
+    assert_eq!(off.leave_hold(), None);
+    assert!(off.apply_edit(&ctx, rotate()));
+    assert_eq!(off.leave_hold(), None, "unsaved work, and still nothing");
+}

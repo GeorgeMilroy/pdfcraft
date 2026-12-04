@@ -426,6 +426,9 @@ impl PdfCraftApp {
             host_dirty: None,
             // free-pdf-sdk: a browser's Save picks answered as unavailable, as pdfcraft ships.
             save_picks_download: false,
+            // free-pdf-sdk: the browser asks before unsaved work is left, as pdfcraft ships.
+            leave_prompt: true,
+            leave_held: false,
             profile: crate::profile::UiProfile::default(),
             edit_log: std::collections::HashMap::new(),
             os_events: None,
@@ -826,6 +829,20 @@ impl PdfCraftApp {
         }
     }
 
+    /// free-pdf-sdk: what this frame tells the browser about holding the page ("Leave site?"), or `None` when it
+    /// tells it nothing. With `leave_prompt` on, whether work is at risk, every frame, as pdfcraft ships; off, `false`
+    /// once to let go of an earlier frame's hold and nothing after, so a page where it was off from the first frame
+    /// never gets the listener. Only the web build holds the page.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub(crate) fn leave_hold(&mut self) -> Option<bool> {
+        if !self.leave_prompt && !self.leave_held {
+            return None;
+        }
+        let hold = self.leave_prompt && self.work_at_risk();
+        self.leave_held = hold;
+        Some(hold)
+    }
+
     fn logic_unguarded(&mut self, ctx: &egui::Context) {
         #[cfg(test)]
         self.injected_panic(crate::frame_guard::FramePart::Logic);
@@ -884,8 +901,12 @@ impl PdfCraftApp {
             }
         }
         // The browser asks before a reload or a tab close loses that work.
+        // free-pdf-sdk: only as `leave_prompt` allows (`leave_hold`): off from the first frame, the page gets no
+        // `beforeunload` listener; turned off later, an earlier frame's hold is let go once.
         #[cfg(target_arch = "wasm32")]
-        craft::quit::web::hold_leave(self.work_at_risk());
+        if let Some(hold) = self.leave_hold() {
+            craft::quit::web::hold_leave(hold);
+        }
         self.poll_print();
         // Scrolling and group-drag previews are transient: never resume after changing tabs,
         // opening a modal/palette, or returning to a window that lost focus.
