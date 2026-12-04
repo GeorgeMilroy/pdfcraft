@@ -549,6 +549,12 @@ pub struct PdfCraftApp {
     pub host_save: Option<HostSaveFn>,
     /// Reports unsaved work, or an open OCR review, to the embedding page (web, see [`HostDirtyFn`]).
     pub host_dirty: Option<HostDirtyFn>,
+    /// free-pdf-sdk: whether a Save pick asked of a file service that saves through the browser
+    /// ([`craft::host::Files::browser_saves`]), which shows no Save picker and answers such a pick as unavailable, is
+    /// answered with its suggested name, so that the exports that ask where to save download their file (`pick_file`).
+    /// Off, as pdfcraft ships: they say the picker couldn't show and save nothing. An embedding host whose page takes the
+    /// files turns it on. A desktop file service is asked as before either way.
+    pub save_picks_download: bool,
     /// What an embedding host lets the interface do (view only, comments only, hidden commands).
     pub profile: profile::UiProfile,
     /// The features of each undoable step ([`editing::EditLog`]).

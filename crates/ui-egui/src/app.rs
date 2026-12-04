@@ -424,6 +424,8 @@ impl PdfCraftApp {
             screen_mode_before_full_screen: Default::default(),
             host_save: None,
             host_dirty: None,
+            // free-pdf-sdk: a browser's Save picks answered as unavailable, as pdfcraft ships.
+            save_picks_download: false,
             profile: crate::profile::UiProfile::default(),
             edit_log: std::collections::HashMap::new(),
             os_events: None,

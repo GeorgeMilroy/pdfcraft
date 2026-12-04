@@ -251,9 +251,17 @@ impl PdfCraftApp {
         // free-pdf-sdk: written only while the profile still allows exporting images, as at the start.
         self.next_pick_for("export.image");
         self.pick_first(PickRequest::save("snapshot").file_name(name).filter("PNG", &["png"]), None, move |app, _, path| {
-            match craft::atomic::atomic_write(&path, &png) {
+            // free-pdf-sdk: while Save picks download, a file service that saves through the browser answers with the
+            // suggested name, not a path to write (`pick_file`): the service hands the picture to the embedding page or
+            // the browser's downloads.
+            let written = if app.names_browser_saves() {
+                app.host.files().write(&path, &png, craft::host::WriteIntent::SaveAs).map(|_| ()).map_err(|e| e.to_string())
+            } else {
+                craft::atomic::atomic_write(&path, &png).map_err(|e| e.to_string())
+            };
+            match written {
                 Ok(()) => app.notify_fmt("Exported to {path}", &[("path", &path.display().to_string())]),
-                Err(e) => app.notify_fmt("Couldn't write {name}: {e}", &[("name", &path.display().to_string()), ("e", &e.to_string())]),
+                Err(e) => app.notify_fmt("Couldn't write {name}: {e}", &[("name", &path.display().to_string()), ("e", &e)]),
             }
         });
     }

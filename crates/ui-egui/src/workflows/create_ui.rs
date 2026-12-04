@@ -358,6 +358,12 @@ impl PdfCraftApp {
             Ok(_) => saved(self, path),
             Err(e) => {
                 self.notify_fmt("Couldn't write {path}: {e}", &[("path", &path), ("e", &e.to_string())]);
+                // free-pdf-sdk: while Save picks download, a file service that saves through the browser answers at once
+                // with the same name (`pick_file`): asking again would hand the copy over and fail again on every pass,
+                // without end.
+                if self.names_browser_saves() {
+                    return;
+                }
                 self.ask_where_to_save_optimized(command, name, folder, bytes, saved);
             }
         }
@@ -653,5 +659,75 @@ mod tests {
         h.run_steps(3);
         assert!(files.requests().is_empty(), "no question for a copy made while the profile came to hide its command");
         assert!(files.written().is_empty());
+    }
+
+    /// free-pdf-sdk: a file service that saves through the browser, as the web build's does: it shows no Save picker,
+    /// so it answers the first `picks` picks as unavailable (any after them are cancelled).
+    fn browser_files(picks: usize) -> ScriptedFiles {
+        ScriptedFiles::answering((0..picks).map(|_| Picked::Unavailable("the browser saves through Files::save".into()))).in_browser()
+    }
+
+    /// free-pdf-sdk: [`reducing`] with Save picks downloading, as Free PDF SDK's viewer has them.
+    fn reducing_in_a_browser(files: Arc<ScriptedFiles>, jobs: Arc<ManualJobs>, source: Vec<u8>) -> Harness<'static, PdfCraftApp> {
+        let mut h = reducing(files, jobs, source);
+        h.state_mut().save_picks_download = true;
+        h
+    }
+
+    /// free-pdf-sdk: in a browser, Reduce File Size compresses, and its copy goes out under its suggested name.
+    #[test]
+    fn in_a_browser_a_reduced_copy_goes_out_under_its_suggested_name() {
+        let files = Arc::new(browser_files(1));
+        let jobs = Arc::new(ManualJobs::new());
+        let source = text_pdf("Minutes of the harbour board");
+        let mut h = reducing_in_a_browser(files.clone(), jobs.clone(), source.clone());
+        let ctx_h = h.ctx.clone();
+        h.state_mut().reduce_file_size(&ctx_h);
+        h.run_steps(2);
+        jobs.run_all();
+        h.run_steps(3);
+        assert_eq!(files.requests().len(), 1);
+        assert_eq!(files.written(), [PathBuf::from("notes (reduced).pdf")]);
+        let copy = files.file(Path::new("notes (reduced).pdf")).expect("the copy is handed over");
+        assert!(copy.len() < source.len(), "{} bytes from {}", copy.len(), source.len());
+        assert!(reopened_text(copy).contains("Minutes of the harbour board"));
+    }
+
+    /// free-pdf-sdk: in a browser, Optimize PDF asks where to save once its copy is made, and the copy goes out under
+    /// its suggested name instead of being dropped.
+    #[test]
+    fn in_a_browser_an_optimized_copy_goes_out_under_its_suggested_name() {
+        let files = Arc::new(browser_files(1));
+        let jobs = Arc::new(ManualJobs::new());
+        let mut h = reducing_in_a_browser(files.clone(), jobs.clone(), text_pdf("Minutes of the harbour board"));
+        let ctx_h = h.ctx.clone();
+        let settings = pdfcraft_engine::optimize::Settings::default();
+        h.state_mut().start_optimize(&ctx_h, crate::optimize_ui::OptimizeKind::Advanced, &settings, &[]);
+        h.run_steps(2);
+        jobs.run_all();
+        h.run_steps(3);
+        assert_eq!(files.requests().len(), 1);
+        assert_eq!(files.written(), [PathBuf::from("notes (optimized).pdf")]);
+        let said = h.state().last_notice.clone().unwrap_or_default();
+        assert!(said.starts_with("Saved notes (optimized).pdf: "), "{said}");
+    }
+
+    /// free-pdf-sdk: in a browser, a copy the page or the browser refuses is reported once: asking again would be
+    /// answered at once with the same name, and fail again, on every pass.
+    #[test]
+    fn in_a_browser_a_refused_copy_is_reported_once() {
+        let files = Arc::new(browser_files(3).failing_writes("notes (optimized).pdf"));
+        let jobs = Arc::new(ManualJobs::new());
+        let mut h = reducing_in_a_browser(files.clone(), jobs.clone(), text_pdf("Minutes of the harbour board"));
+        let ctx_h = h.ctx.clone();
+        let settings = pdfcraft_engine::optimize::Settings::default();
+        h.state_mut().start_optimize(&ctx_h, crate::optimize_ui::OptimizeKind::Advanced, &settings, &[]);
+        h.run_steps(2);
+        jobs.run_all();
+        h.run_steps(8);
+        assert_eq!(files.requests().len(), 1, "asked once");
+        assert!(files.written().is_empty());
+        let said = h.state().last_notice.clone().unwrap_or_default();
+        assert!(said.starts_with("Couldn't write notes (optimized).pdf: "), "{said}");
     }
 }
