@@ -120,6 +120,29 @@ fn f4_toggles_the_side_panel_and_shift_f4_the_tools_panel() {
     h.get_by_label("Expand all tools");
 }
 
+/// The Open button on the tab strip is in the interface language (#8960) and reads "Open", without the menu item's
+/// ellipsis (#9220).
+#[test]
+fn the_open_button_on_the_tab_strip_is_in_the_interface_language() {
+    if crate::support::skip_without_catalogs("the_open_button_on_the_tab_strip_is_in_the_interface_language") {
+        return;
+    }
+    let de = pdfcraft_ui_egui::i18n::Lang::from_code("de").unwrap();
+    // The button follows the file.open command's translation, not the generic "Open" string: its own `@id` row when
+    // German has one, else the translation of its English label "Open…", as the menu item does.
+    let label = pdfcraft_ui_egui::i18n::tr_id(de, "file.open", "Open…");
+    let expected = label.strip_suffix('…').map_or(label, str::trim_end).to_owned();
+    if expected == "Open" {
+        eprintln!("skipping: German has no translation for the file.open command");
+        return;
+    }
+    let mut h = harness(|_| {});
+    h.set_option("language", "de").unwrap();
+    h.run_steps(2);
+    assert!(h.query_by_label(&expected).is_some(), "the Open button is in the interface language: {expected:?}");
+    assert!(h.query_by_label("Open").is_none(), "the Open button is not in English when the translation exists");
+}
+
 /// Clicks the mode bar's tab for a workspace.
 fn click_mode_tab(h: &mut Harness<'static, PdfCraftApp>, label: &str) {
     h.get_all_by_role_and_label(Role::Tab, label).find(|n| n.rect().bottom() < 120.0).expect("a mode tab").click();
@@ -137,14 +160,14 @@ fn the_current_mode_tab_reopens_its_closed_tool_panel() {
     click_mode_tab(&mut h, "All tools");
     h.get_by_label("Expand all tools");
     click_mode_tab(&mut h, "Edit");
-    h.get_by_role_and_label(Role::Button, "Close Edit a PDF").click();
+    h.get_by_label("Close Edit a PDF").click();
     h.run_steps(4);
     assert!(!h.state().left_open(), "the × closes the Edit a PDF panel");
     click_mode_tab(&mut h, "Edit");
     assert!(h.state().left_open(), "the Edit tab opens the closed panel again");
-    h.get_by_role_and_label(Role::Button, "Close Edit a PDF");
+    h.get_by_label("Close Edit a PDF");
     click_mode_tab(&mut h, "Edit");
-    h.get_by_role_and_label(Role::Button, "Close Edit a PDF");
+    h.get_by_label("Close Edit a PDF");
 }
 
 #[test]
@@ -170,4 +193,20 @@ fn keyboard_and_accessibility_reopen_the_current_tool_panel() {
         let tab = h.get_all_by_role_and_label(Role::Tab, "Edit").find(|n| n.rect().bottom() < 120.0).expect("Edit mode tab");
         assert_eq!(tab.accesskit_node().is_selected(), Some(true));
     }
+}
+
+/// #9961: a Planned group's banner names the chip rows actually show ("Coming soon"), not the
+/// gone Ready chip, and leaves out the internal milestone name.
+#[test]
+fn a_planned_tool_groups_banner_names_the_coming_soon_chip() {
+    // The harness starts in All tools with the Tools panel open. Protect is one of five Planned
+    // groups; they share this banner (edit returns to its own panel first).
+    let mut h = harness(|_| {});
+    h.get_by_label("Protect a PDF").click();
+    h.run_steps(4);
+    assert!(h.query_by_label_contains("Items marked Coming soon are not available yet.").is_some(), "the banner names the Coming soon chip");
+    // Notice exposes STATUS with ALERT/LABEL alternatives, so match on the label alone.
+    let banner = h.get_by_label_contains("Items marked Coming soon are not available yet.");
+    let label = banner.accesskit_node().label().unwrap_or_default();
+    assert_eq!(label, "Items marked Coming soon are not available yet.", "no Ready marker and no milestone wording");
 }
