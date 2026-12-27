@@ -111,6 +111,8 @@ impl UiProfile {
             RightPanel::Tags => ("tags", Feature::Accessibility),
             RightPanel::Search => ("search", Feature::Search),
             RightPanel::Compare => ("compare", Feature::App),
+            // The selected picture's frame, opacity and turn: it shows nothing else, so it goes with changing content.
+            RightPanel::Properties => ("properties", Feature::EditContent),
         };
         self.allows_feature(feature) && !self.hides(&format!("{}{name}", parts::PANEL_PREFIX))
     }

@@ -41,7 +41,7 @@ fn shown_defs<'d>(defs: &'d [CommandDef], shown: &'d dyn Fn(&str) -> bool) -> im
 
 /// free-pdf-sdk: the ids of the commands [`keymap`] lists with `shown`, in catalog order.
 fn listed_ids(ctx: &egui::Context, shown: &dyn Fn(&str) -> bool) -> Vec<String> {
-    crate::commands::catalog::shared_catalog(crate::commands::mac_shortcuts(ctx))
+    crate::commands::catalog::shared_catalog(crate::commands::mac_shortcuts(ctx), crate::commands::windows_shortcuts(ctx))
         .map(|c| shown_defs(c.defs(), shown).map(|def| def.command.id.clone()).collect())
         .unwrap_or_default()
 }
@@ -49,7 +49,7 @@ fn listed_ids(ctx: &egui::Context, shown: &dyn Fn(&str) -> bool) -> Vec<String> 
 /// free-pdf-sdk: whether `ids` are the commands [`keymap`] lists with `shown`, in order. They stop being so when the host
 /// sets a profile that shows other commands while the window is open.
 fn lists(ctx: &egui::Context, ids: &[String], shown: &dyn Fn(&str) -> bool) -> bool {
-    crate::commands::catalog::shared_catalog(crate::commands::mac_shortcuts(ctx))
+    crate::commands::catalog::shared_catalog(crate::commands::mac_shortcuts(ctx), crate::commands::windows_shortcuts(ctx))
         .map_or(ids.is_empty(), |c| shown_defs(c.defs(), shown).map(|def| &def.command.id).eq(ids))
 }
 

@@ -797,7 +797,7 @@ mod tests {
     #[test]
     fn a_profile_with_every_feature_shows_what_pdfcraft_ships() {
         let (mut app, ctx) = app(&["a.pdf"]);
-        let catalog = crate::commands::catalog::shared_catalog(false).expect("the catalog builds");
+        let catalog = crate::commands::catalog::shared_catalog(false, false).expect("the catalog builds");
         let menus = |app: &PdfCraftApp| linux(app, &ctx).items().iter().map(|it| it.command.key()).collect::<Vec<_>>();
         let shown = |app: &PdfCraftApp| catalog.defs().iter().map(|d| d.command.id.clone()).filter(|id| app.shows_command(id)).collect::<Vec<_>>();
         let (shipped_menus, shipped_commands) = (menus(&app), shown(&app));

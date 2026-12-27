@@ -292,6 +292,8 @@ pub fn command_feature(id: &str) -> Option<Feature> {
         | "help.github"
         | "help.website"
         | "ocr.recognize_batch"
+        // Numbers files picked from disk and writes copies into a folder.
+        | "edit.bates_files"
         | "page.combine"
         | "file.close"
         | "file.close_all"
@@ -387,9 +389,9 @@ pub fn command_feature(id: &str) -> Option<Feature> {
         "measure.area" | "measure.distance" | "measure.export" | "measure.info" | "measure.perimeter" | "measure.scale" | "measure.snap"
         | "measure.geo" => Measurement,
         "ocr.enhance_camera" | "ocr.recognize" | "ocr.correct" | "ocr.enhance" => Ocr,
-        "page.boxes" | "page.copy" | "page.crop" | "page.cut" | "page.delete" | "page.duplicate" | "page.insert" | "page.insert_blank"
+        "page.boxes" | "page.copy" | "page.crop" | "page.cut" | "page.delete" | "page.duplicate" | "page.duplicate_before" | "page.insert" | "page.insert_blank"
         | "page.number" | "page.organize" | "page.paste" | "page.replace" | "page.reverse" | "page.rotate" | "page.rotate_ccw"
-        | "page.rotate_dialog" => Pages,
+        | "page.rotate_dialog" | "page.scale" => Pages,
         "print.dialog" => Print,
         "protect.password" | "protect.remove" | "protect.unlock" => Security,
         "protect.remove_hidden"
@@ -469,6 +471,8 @@ pub fn command_feature(id: &str) -> Option<Feature> {
         | "edit.select_all"
         | "app.quit" => Viewer,
         "view.palette" => Palette,
+        // One command per side panel (`view.panel.<name>`), as `view.panel`: shows_panel judges the panel.
+        id if crate::menus::is_panel_command(id) => Viewer,
         _ => return None,
     };
     Some(feature)
@@ -733,6 +737,7 @@ pub fn edit_allowed(edit: &Edit, allowed: &dyn Fn(Feature) -> bool, annotation: 
         | Edit::PartOpacity { page, index, .. }
         | Edit::BorderColorAnnotation { page, index, .. }
         | Edit::BorderShapeAnnotation { page, index, .. }
+        | Edit::SetMarkupRange { page, index, .. }
         | Edit::SetAnnotationInfo { page, index, .. } => existing(*page, *index),
         // Replies and review status are part of a comment thread, on any annotation.
         Edit::ReplyToAnnotation { .. } | Edit::SetAnnotationStatus { .. } => allowed(Comments),
@@ -772,6 +777,7 @@ fn simple_edit_feature(edit: &Edit) -> Feature {
         | Edit::DuplicatePages { .. }
         | Edit::ReplacePages { .. }
         | Edit::SetPageBox { .. }
+        | Edit::ScalePages { .. }
         | Edit::SetTransition { .. }
         | Edit::InsertPagesFrom { .. }
         | Edit::NumberPages { .. }
@@ -788,7 +794,7 @@ fn simple_edit_feature(edit: &Edit) -> Feature {
         | Edit::BookmarksFromStructure
         | Edit::BookmarksFromTextStyles { .. }
         | Edit::ImportBookmarks { .. } => Bookmarks,
-        Edit::AddMeasurement(_) | Edit::SetMeasurementScale { .. } => Measurement,
+        Edit::AddMeasurement(_) | Edit::MeasurementGroup(_) | Edit::SetMeasurementScale { .. } => Measurement,
         Edit::AddCustomStamp { .. } => Stamps,
         Edit::ReplaceText { .. } => Markup,
         Edit::SetFieldValue { .. } | Edit::ResetForm { .. } | Edit::SetFieldImage { .. } | Edit::XfaEvent { .. } => FormFill,
@@ -796,6 +802,8 @@ fn simple_edit_feature(edit: &Edit) -> Feature {
         Edit::AddField { .. }
         | Edit::SetFieldProps { .. }
         | Edit::DuplicateField { .. }
+        | Edit::CopyField { .. }
+        | Edit::PasteField { .. }
         | Edit::DeleteField { .. }
         | Edit::DeleteWidget { .. }
         | Edit::SetTabOrder { .. }
@@ -809,6 +817,7 @@ fn simple_edit_feature(edit: &Edit) -> Feature {
         | Edit::MoveTag { .. }
         | Edit::MarkDecorative { .. }
         | Edit::MarkTagArtifact { .. }
+        | Edit::MarkUntaggedArtifact { .. }
         | Edit::LayoutTableToBlocks { .. } => Accessibility,
         // A push button's Hide action (no script) changes only whether fields show: form filling.
         Edit::ApplyScriptChanges { changes } if changes.iter().all(display_only) => FormFill,
@@ -823,6 +832,8 @@ fn simple_edit_feature(edit: &Edit) -> Feature {
         | Edit::EditTextBlock { .. }
         | Edit::RegisterTextFont { .. }
         | Edit::AddHeaderFooter { .. }
+        | Edit::UpdateHeaderFooter { .. }
+        | Edit::RemoveBates
         | Edit::AddWatermark { .. }
         | Edit::AddBackground { .. }
         | Edit::RemoveMarks { .. }
@@ -847,7 +858,9 @@ fn simple_edit_feature(edit: &Edit) -> Feature {
         // Print production's changes to the pages' content (their commands are the app's).
         | Edit::AddPrinterMarks { .. }
         | Edit::FixHairlines { .. }
-        | Edit::ConvertColours { .. } => EditContent,
+        | Edit::ConvertColours { .. }
+        | Edit::RenameInk { .. }
+        | Edit::ConvertSpotsToProcess { .. } => EditContent,
         Edit::ApplyRedactions { .. } | Edit::ClearRedactions | Edit::RemoveHidden { .. } | Edit::Sanitize => Redaction,
         Edit::Flatten { .. } | Edit::FlattenFillSign => Flatten,
         Edit::Protect(_) | Edit::RemoveProtection => Security,
@@ -873,6 +886,7 @@ fn simple_edit_feature(edit: &Edit) -> Feature {
         | Edit::PartOpacity { .. }
         | Edit::BorderColorAnnotation { .. }
         | Edit::BorderShapeAnnotation { .. }
+        | Edit::SetMarkupRange { .. }
         | Edit::SetAnnotationInfo { .. } => Comments,
     }
 }
@@ -905,8 +919,8 @@ mod tests {
     #[test]
     fn every_catalog_command_has_a_feature() {
         use crate::menus::{CUT, DELETE, PASTE};
-        for mac in [false, true] {
-            let catalog = crate::commands::catalog::shared_catalog(mac).expect("the catalog builds");
+        for (mac, windows) in [(false, false), (true, false), (false, true)] {
+            let catalog = crate::commands::catalog::shared_catalog(mac, windows).expect("the catalog builds");
             for def in catalog.defs() {
                 let id = def.command.id.as_str();
                 let menu_item = [CUT, PASTE, DELETE].contains(&id);
@@ -964,7 +978,24 @@ mod tests {
         for id in ["view.zoom.in", "view.rotate.cw", "view.next_page", "view.full_screen_with_menu_bar", "view.rulers"] {
             assert_eq!(command_feature(id), Some(Viewer), "{id}");
         }
+        // pdfcraft after 0.23.2: numbering files on disk is the app's; the pages' size and copies are Pages'.
+        assert_eq!(command_feature("edit.bates_files"), Some(App));
+        assert_eq!(command_feature("page.scale"), Some(Pages));
+        assert_eq!(command_feature("page.duplicate_before"), Some(Pages));
+        assert_eq!(command_feature("view.rail.top"), Some(Preferences));
+        assert_eq!(command_feature("view.panel.comments"), Some(Viewer));
+        assert_eq!(command_feature("view.panel.nosuch"), Some(Viewer), "no panel: nothing opens");
         let ink_at = |_: usize, _: usize| Some(Ink);
+        let range = Edit::SetMarkupRange { page: 0, index: 0, quads: Vec::new() };
+        assert_eq!(edit_features(&range, &|_, _| Some(Markup)), [Markup].into_iter().collect(), "the markup's own kind");
+        let copy = Edit::CopyField { source: "a".into(), widget: 0, page: 0, rect: [0.0; 4], name: "b".into() };
+        assert_eq!(edit_features(&copy, &ink_at), [FormDesign].into_iter().collect());
+        let paste = Edit::PasteField { name: "a".into(), widgets: vec![0], page: 0, offset: [0.0; 2] };
+        assert_eq!(edit_features(&paste, &ink_at), [FormDesign].into_iter().collect());
+        assert_eq!(edit_features(&Edit::MarkUntaggedArtifact { pages: Vec::new() }, &ink_at), [Accessibility].into_iter().collect());
+        assert_eq!(edit_features(&Edit::RemoveBates, &ink_at), [EditContent].into_iter().collect());
+        let ink = Edit::RenameInk { from: "A".into(), to: "B".into() };
+        assert_eq!(edit_features(&ink, &ink_at), [EditContent].into_iter().collect());
         let on_ink = Edit::SetAnnotationPopup { page: 0, index: 0, rect: None, open: Some(true) };
         assert_eq!(edit_features(&on_ink, &ink_at), [Ink].into_iter().collect(), "a pop-up follows its comment");
         let paste = Edit::PasteComments { xfdf: String::new(), page: 0, offset: None };

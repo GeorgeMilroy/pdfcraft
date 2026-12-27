@@ -286,6 +286,10 @@ impl PdfCraftApp {
         if matches!(id, crate::menus::CUT | crate::menus::PASTE | crate::menus::DELETE) {
             return self.menu_allows(id);
         }
+        // A side panel's own command goes with its panel (`panel:<name>` and the feature the panel serves).
+        if let Some(panel) = crate::menus::panel(&craft::menu::CommandRef::new(id)) {
+            return self.profile.allows_id(id) && self.profile.shows_panel(panel);
+        }
         self.profile.allows_id(id)
             && match id {
                 "view.read_mode" => !self.profile.read_only,

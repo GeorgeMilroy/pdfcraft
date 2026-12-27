@@ -121,6 +121,7 @@ impl PdfCraftApp {
         // free-pdf-sdk: a panel the profile hides goes on to the registry, which runs nothing the profile refuses.
         if let Some(panel) = crate::menus::panel(&fired.command)
             && self.profile.allows_id(&fired.command.id)
+            && self.profile.shows_panel(panel)
         {
             self.choose_right_panel(Some(panel));
             return;

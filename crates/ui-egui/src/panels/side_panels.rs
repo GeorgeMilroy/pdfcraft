@@ -932,7 +932,8 @@ pub fn dock(app: &mut PdfCraftApp, ui: &mut Ui) {
         _ => true,
     };
     // free-pdf-sdk: the profile's panels and Tools panel (`panel:<name>`, `ui:tools_panel`) and its locked layout.
-    let shown_by_profile = |panel: &PanelId| profile_shows(app, *panel);
+    let by_profile: Vec<PanelId> = [PanelId::Tools, PanelId::Toolbar].iter().chain(SIDE.iter()).copied().filter(|p| profile_shows(app, *p)).collect();
+    let shown_by_profile = |panel: &PanelId| by_profile.contains(panel);
     // The side panels' icons are the rail: without it (`ui:rail`) only an open side panel shows.
     let rail = app.profile.shows_part(crate::profile::parts::RAIL);
     // free-pdf-sdk: a profile without Preferences keeps the layout as a locked one does (`UiProfile::locks_layout`).

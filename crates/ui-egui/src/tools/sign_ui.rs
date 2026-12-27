@@ -1122,7 +1122,7 @@ mod tests {
     fn an_out_of_range_signing_date_is_shown_as_unknown() {
         let line = |date: &str| {
             let info = SignatureInfo { date: Some(date.into()), ..signature(None, SignatureStatus::Unknown) };
-            panel::children(&info).into_iter().find_map(|c| match c {
+            panel::children(&info, PanelOffers::of(&crate::profile::UiProfile::default())).into_iter().find_map(|c| match c {
                 panel::Child::Pair("Signing time", v) => Some(v),
                 _ => None,
             })
