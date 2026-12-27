@@ -389,6 +389,16 @@ fn going_back_to_all_tools_needs_tools_all() {
 }
 
 #[test]
+fn the_rails_full_screen_button_needs_view_full_screen() {
+    let _gpu = crate::gpu();
+    for (profile, allowed) in [(UiProfile::default(), true), (hiding(&["view.full_screen"]), false)] {
+        let h = catalog_harness(profile, one_page(), |_| {});
+        let label = "Full screen mode";
+        assert_eq!(shown(&h, label), allowed, "the rail's button {label:?}");
+    }
+}
+
+#[test]
 fn the_fit_toggle_needs_view_fit_toggle() {
     let _gpu = crate::gpu();
     for (profile, allowed) in [(UiProfile::default(), true), (hiding(&["view.fit_toggle"]), false)] {

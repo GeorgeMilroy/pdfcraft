@@ -463,6 +463,9 @@ impl PdfCraftApp {
                 } else if self.session.undo(id).is_err() {
                     self.views[index].session.line_editor = Some(ed);
                     return;
+                } else {
+                    // free-pdf-sdk: the profile's undo log steps with the history (as `undo` steps it).
+                    self.edit_log.entry(id).or_default().stepped(true);
                 }
                 kept
             }

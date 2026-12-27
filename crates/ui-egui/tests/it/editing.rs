@@ -12807,3 +12807,38 @@ fn a_modified_click_away_from_a_cropped_picture_applies_its_crop() {
         assert!(keep.iter().zip(visible).all(|(a, b)| (a - b).abs() < 0.5), "{mods:?}: the crop is applied: {visible:?}");
     }
 }
+
+/// free-pdf-sdk: the typing step taken back before a format leaves the profile's undo log too, so under a profile that
+/// lists its features Undo still finds each step: the format's, then the edit made before it.
+#[test]
+fn undo_after_formatting_a_typed_list_row_works_under_a_profile() {
+    let every = pdfcraft_ui_egui::features::FeatureSet::all();
+    let mut h = harness(1, move |app| {
+        app.set_profile(pdfcraft_ui_egui::profile::UiProfile { features: Some(every), ..Default::default() });
+    });
+    let ctx = h.ctx.clone();
+    // A step of another kind first, clear of the paragraph.
+    let shape = pdfcraft_engine::Shape::Rectangle { rect: [150.0, 10.0, 190.0, 40.0] };
+    let style = pdfcraft_engine::Style::default_for(&shape);
+    let note = pdfcraft_engine::NewAnnotation { page: 0, style, shape, contents: "note".into(), author: "A".into() };
+    assert!(h.state_mut().apply_edit(&ctx, pdfcraft_engine::Edit::AddAnnotation(note)));
+    assert!(h.execute("edit.edit_text"));
+    h.run_steps(2);
+    let depth = |h: &Harness<'static, PdfCraftApp>| h.state().session.get(h.state().views[0].id).unwrap().undo_depth();
+    let start = depth(&h);
+    open_paragraph(&mut h);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::End);
+    h.key_press(Key::Enter);
+    h.event(egui::Event::Text("- item".into()));
+    h.run_steps(2);
+    h.get_by_label("Bold").click();
+    h.run_steps(4);
+    let made = depth(&h) - start;
+    assert_eq!(made, 1, "typing and format are one step");
+    for _ in 0..depth(&h) {
+        assert!(h.execute("edit.undo"));
+        h.run_steps(4);
+        assert_ne!(crate::support::shown_notice(&h).as_deref(), Some("Not allowed"), "Undo is allowed");
+    }
+    assert_eq!(depth(&h), 0, "every step is undone");
+}

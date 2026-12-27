@@ -286,3 +286,16 @@ fn a_second_scale_that_would_not_ask_is_refused_while_the_question_waits() {
     h.run_steps(4);
     assert_eq!((width(&h, 0), width(&h, 1)), (600.0, 300.0), "the question still open scales its pages");
 }
+
+/// free-pdf-sdk: the question is Scale pages': it closes and scales nothing once the profile refuses that command.
+#[test]
+fn the_question_closes_once_the_profile_refuses_page_scale() {
+    let mut h = harness("0.5");
+    scale_by_two(&mut h, &[0]);
+    h.get_by_role_and_label(Role::Dialog, TITLE);
+    let hidden = ["page.scale".to_owned()].into_iter().collect();
+    h.state_mut().set_profile(pdfcraft_ui_egui::profile::UiProfile { hidden, ..Default::default() });
+    h.run_steps(4);
+    assert!(h.query_by_role_and_label(Role::Dialog, TITLE).is_none(), "the question is put away");
+    assert_eq!(width(&h, 0), 300.0, "nothing is scaled");
+}

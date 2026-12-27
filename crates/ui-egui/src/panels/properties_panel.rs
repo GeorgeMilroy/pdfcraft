@@ -47,6 +47,10 @@ pub(crate) struct Context<'a> {
     pub key: egui::Id,
     /// Which generation of each page is current: what the panel read of a page stays until it changes.
     pub revisions: &'a PageRevisions,
+    /// free-pdf-sdk: whether the profile offers Replace image (`edit.edit_text`).
+    pub replace: bool,
+    /// free-pdf-sdk: whether the profile offers Save image as… (`edit.copy`).
+    pub save: bool,
 }
 
 /// What the panel reads of a page: its images and the opacity each is drawn at (empty when the reader cannot follow
@@ -146,7 +150,7 @@ fn image_section(ui: &mut egui::Ui, cx: &Context<'_>, sel: &ImageSelection, img:
     if let Some(edit) = turn_row(ui, sel, cx.rotation, editable) {
         out.edit = Some(edit);
     }
-    out.action = file_row(ui, sel, img, cx.doc, editable);
+    out.action = file_row(ui, sel, img, cx, editable);
     facts_rows(ui, img, bitmap_axes(cx.doc, sel.page, img.matrix));
     typing_in(ui)
 }
@@ -320,17 +324,17 @@ fn turn_row(ui: &mut egui::Ui, sel: &ImageSelection, rotation: u16, editable: bo
     change.map(|change| Edit::EditPageImage { page: sel.page, index: sel.index, change })
 }
 
-/// Replace image and Save image as, for a picture that is a bitmap.
-fn file_row(ui: &mut egui::Ui, sel: &ImageSelection, img: &PageImage, doc: &Document, editable: bool) -> Option<FileAction> {
-    if img.is_form {
+/// Replace image and Save image as, for a picture that is a bitmap; free-pdf-sdk: each while the profile offers it.
+fn file_row(ui: &mut egui::Ui, sel: &ImageSelection, img: &PageImage, cx: &Context<'_>, editable: bool) -> Option<FileAction> {
+    if img.is_form || !(cx.replace || cx.save) {
         return None;
     }
     let mut action = None;
     let _ = Row::new().wrap(true).show(ui, |ui, _| {
-        if Button::new(tl!("Replace image").to_owned()).enabled(editable).show(ui).clicked() {
+        if cx.replace && Button::new(tl!("Replace image").to_owned()).enabled(editable).show(ui).clicked() {
             action = Some(FileAction::Replace(sel.page, sel.index));
         }
-        if Button::new(tl!("Save image as…").to_owned()).enabled(doc.allows_copying()).show(ui).clicked() {
+        if cx.save && Button::new(tl!("Save image as…").to_owned()).enabled(cx.doc.allows_copying()).show(ui).clicked() {
             action = Some(FileAction::Save(sel.page, sel.index));
         }
     });

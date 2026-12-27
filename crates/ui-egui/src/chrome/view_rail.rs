@@ -51,6 +51,8 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui, top: bool) {
     let display_rows: Vec<&str> = DISPLAY_ROWS.into_iter().filter(|id| shows(id)).collect();
     // free-pdf-sdk: the fit toggle is a command of its own (`view.fit_toggle`), shown while the profile allows it.
     let fit_toggle = shows("view.fit_toggle");
+    // free-pdf-sdk: and so is full screen (`view.full_screen`).
+    let full_screen = shows("view.full_screen");
     // free-pdf-sdk: the dock side button moves the rail to the other side: shown while the profile lets the rail move
     // there (its command shown, which a locked layout refuses).
     let rail_move = crate::side_panels::rail_moves_to(app, if rail_on_right { DockSide::Start } else { DockSide::End });
@@ -87,8 +89,8 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui, top: bool) {
         let of = crate::i18n::fmt(crate::i18n::t("Page {p} of {n}"), &[("p", &shown.to_string()), ("n", &page_count.to_string())]);
         let position = super::page_position(current, page_count, label);
         // "1488/1500" has no space to wrap at and is wider than the rail: it breaks after the slash instead.
-        let one_line =
-            ui.fonts_mut(|fonts| fonts.layout_no_wrap(position.clone(), egui::FontId::proportional(caption_size), egui::Color32::PLACEHOLDER).size().x);
+        let one_line = ui
+            .fonts_mut(|fonts| fonts.layout_no_wrap(position.clone(), egui::FontId::proportional(caption_size), egui::Color32::PLACEHOLDER).size().x);
         if top {
             Text::new(position).role(TypeRole::Caption).tooltip(of).show(ui);
         } else {
@@ -109,7 +111,7 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui, top: bool) {
     }
 
     if zoom_controls {
-        zoom_cluster(ui, view, page_size, field_size, &display_rows, fit_toggle, top);
+        zoom_cluster(ui, view, page_size, field_size, &display_rows, (full_screen, fit_toggle), top);
     }
 
     if (rail_move || controls_move) && !top {
@@ -180,7 +182,7 @@ fn zoom_cluster(
     page_size: Size,
     field_size: egui::Vec2,
     display_rows: &[&str],
-    fit_toggle: bool,
+    (full_screen, fit_toggle): (bool, bool),
     top: bool,
 ) {
     // The percent suffix and three digits need the rail's full width, not an icon button's width.
@@ -195,7 +197,10 @@ fn zoom_cluster(
 
     IconButton::command(IconId::new("zoom_in"), "view.zoom.in").show(ui);
     IconButton::command(IconId::new("zoom_out"), "view.zoom.out").show(ui);
-    ToggleButton::command("view.full_screen").icon(IconId::new("monitor")).icon_only().show(ui);
+    // free-pdf-sdk: full screen only while the profile allows its command.
+    if full_screen {
+        ToggleButton::command("view.full_screen").icon(IconId::new("monitor")).icon_only().show(ui);
+    }
     // free-pdf-sdk: the fit toggle only while the profile allows its command (`fit_toggle`).
     if fit_toggle {
         IconButton::command(IconId::new("maximize_2"), "view.fit_toggle").label(crate::commands::control_label("view.fit_toggle")).show(ui);

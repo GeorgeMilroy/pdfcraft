@@ -815,7 +815,8 @@ impl DockPanels<PanelId> for Panels<'_> {
                         .show(ui);
                 }
                 // free-pdf-sdk: Preferences only while the profile allows its command.
-                if self.app.left == LeftPanel::Tool("edit") && !crate::organize_panel::showing(self.app) && self.app.shows_command("app.preferences") {
+                if self.app.left == LeftPanel::Tool("edit") && !crate::organize_panel::showing(self.app) && self.app.shows_command("app.preferences")
+                {
                     IconButton::command(IconId::new("settings"), "app.preferences").show(ui);
                 }
             }

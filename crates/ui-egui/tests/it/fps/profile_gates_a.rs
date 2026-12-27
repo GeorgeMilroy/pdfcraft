@@ -108,14 +108,14 @@ fn dock_apply(h: &mut Harness<'static, PdfCraftApp>, action: Value) -> Result<Va
 #[test]
 fn the_tab_strip_and_mode_bar_hide_what_the_profile_refuses() {
     let h = harness(UiProfile::default());
-    for label in ["Open…", "Home", "Keyboard shortcuts", "Find tools and commands"] {
+    for label in ["Open", "Home", "Keyboard shortcuts", "Find tools and commands"] {
         assert!(shown(&h, label), "{label} missing with the default profile");
     }
     for label in ["All tools", "Edit", "Convert", "E-Sign"] {
         assert!(mode_tab(&h, label), "the {label} tab missing with the default profile");
     }
     let h = harness(comments_only());
-    for label in ["Open…", "Keyboard shortcuts", "Find tools and commands"] {
+    for label in ["Open", "Keyboard shortcuts", "Find tools and commands"] {
         assert!(!shown(&h, label), "{label} drawn although the profile refuses it");
     }
     for label in ["Edit", "Convert", "E-Sign"] {

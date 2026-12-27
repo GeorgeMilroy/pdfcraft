@@ -94,6 +94,8 @@ pub fn panel_body(app: &mut PdfCraftApp, ui: &mut egui::Ui, cx: &mut BodyCx<'_>,
                     rotation: (view.view.rotation % 360 + page_turn) % 360,
                     key: view.page_input_id().with("properties-panel"),
                     revisions: &view.revisions,
+                    replace: super::offers(&app.profile, "edit.edit_text"),
+                    save: super::offers(&app.profile, "edit.copy"),
                 };
                 let out = crate::properties_panel::show(ui, &cx);
                 if out.edit.is_some() && view.session.image_selection.is_none() {

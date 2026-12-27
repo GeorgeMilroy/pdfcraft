@@ -127,12 +127,13 @@ impl PdfCraftApp {
             // the profile changed is not. The user is told, and the continuation takes the answer as a cancel, as it takes
             // a closed picker (Print's Save as PDF gives its held OK back).
             let needs = self.picks.needs.remove(&id);
-            let picked = if matches!(picked, Picked::Paths(_) | Picked::Contents(_)) && needs.is_some_and(|allowed| !allowed(self)) {
-                self.notify(tl!("Not allowed"));
-                Picked::Cancelled
-            } else {
-                picked
-            };
+            let picked =
+                if matches!(picked, Picked::Paths(_) | Picked::Saved { .. } | Picked::Contents(_)) && needs.is_some_and(|allowed| !allowed(self)) {
+                    self.notify(tl!("Not allowed"));
+                    Picked::Cancelled
+                } else {
+                    picked
+                };
             if let Picked::Unavailable(cause) = &picked {
                 self.notify_fmt("Couldn't show the file picker: {e}", &[("e", cause.as_str())]);
             }

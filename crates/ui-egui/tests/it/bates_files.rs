@@ -104,3 +104,36 @@ fn two_copies_that_would_share_a_name_mean_nothing_is_written() {
     let notice = crate::support::shown_notice(&h).unwrap_or_default();
     assert!(notice.contains("_Bates.pdf"), "the notice names the shared copy name: {notice}");
 }
+
+/// free-pdf-sdk: the folder chosen once the profile refuses numbering files gets no copies, and the user is told.
+#[test]
+fn a_folder_chosen_after_the_profile_refuses_the_command_gets_nothing() {
+    for (hidden, written) in [("edit.bates_files", 0), ("edit.find", 2)] {
+        let (b, a) = paths();
+        let files = Arc::new(
+            ScriptedFiles::held().with_file(&b, crate::support::fixtures::pdf_pages(2)).with_file(&a, crate::support::fixtures::pdf_pages(3)),
+        );
+        let mut h = harness(files.clone());
+        assert!(h.execute("edit.bates_files"));
+        h.run_steps(3);
+        h.get_by_role_and_label(Role::Dialog, "Add Bates Numbering to Files").get_by_label("Browse…").click();
+        h.run_steps(3);
+        assert!(files.answer(Picked::Paths(vec![b.clone(), a.clone()])).is_some(), "Browse asks for the files");
+        h.run_steps(3);
+        h.get_by_role_and_label(Role::TextInput, "Prefix").type_text("CASE-");
+        h.run_steps(2);
+        h.get_by_label("Save copies").click();
+        h.run_steps(3);
+        h.get_by_label("In a folder I choose").click();
+        h.run_steps(2);
+        h.get_by_label("Number").click();
+        h.run_steps(4);
+        h.state_mut().set_profile(pdfcraft_ui_egui::profile::UiProfile { hidden: [hidden.to_owned()].into_iter().collect(), ..Default::default() });
+        assert!(files.answer(Picked::Paths(vec!["/out".into()])).is_some(), "the folder is asked for");
+        h.run_steps(4);
+        assert_eq!(files.written().len(), written, "with {hidden} hidden");
+        if written == 0 {
+            assert_eq!(crate::support::shown_notice(&h).as_deref(), Some("Not allowed"));
+        }
+    }
+}

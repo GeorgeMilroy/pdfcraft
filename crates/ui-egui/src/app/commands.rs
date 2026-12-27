@@ -531,6 +531,7 @@ fn keyed_dialog_commands(key: &str) -> &'static [&'static str] {
         crate::dialogs::properties::PROPERTIES_KEY => &["file.properties", "protect.properties"],
         "bookmarks-from-text-styles" => &["bookmark.from_text_styles"],
         "page-props" => &["page.properties"],
+        "page.scale.shared" => &["page.scale"],
         "a11y.options" => &["a11y.check"],
         "marks.header_footer" => &["edit.header_footer"],
         "marks.watermark" => &["edit.watermark"],

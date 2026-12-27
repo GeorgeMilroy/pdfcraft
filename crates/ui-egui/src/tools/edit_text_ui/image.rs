@@ -759,6 +759,8 @@ pub(crate) struct PictureOffers {
     pub link: bool,
     /// Recognize Text… (`ocr.recognize`).
     pub recognize: bool,
+    /// Properties… (the Properties panel).
+    pub properties: bool,
 }
 
 impl PictureOffers {
@@ -772,6 +774,7 @@ impl PictureOffers {
             redact: offers("redact.mark"),
             link: offers("edit.link"),
             recognize: offers("ocr.recognize"),
+            properties: profile.shows_panel(crate::RightPanel::Properties),
         }
     }
 }
@@ -891,8 +894,10 @@ pub(crate) fn picture_menu(ui: &mut egui::Ui, session: &mut PageSession, menu: &
         session.image_selection = None;
         session.pending_edit = edit(E::Delete);
     }
-    let _ = Divider::horizontal().show(ui);
-    if item(ui, true, tl!("Properties…")) {
+    if offers.properties {
+        let _ = Divider::horizontal().show(ui);
+    }
+    if offers.properties && item(ui, true, tl!("Properties…")) {
         action = Some(ImageAction::Properties);
     }
     action
@@ -911,7 +916,7 @@ mod screen_orientation_tests {
     #[test]
     fn picture_offers_follow_the_command_and_its_feature() {
         use crate::features::Feature;
-        let all = PictureOffers { copy: true, note: true, draw: true, redact: true, link: true, recognize: true };
+        let all = PictureOffers { copy: true, note: true, draw: true, redact: true, link: true, recognize: true, properties: true };
         assert_eq!(PictureOffers::of(&crate::profile::UiProfile::default()), all, "the default profile offers everything");
         // Each row goes with its own command and the feature that command runs under: hiding the command, or a
         // feature set without that feature, takes that row away and no other.
@@ -929,13 +934,18 @@ mod screen_orientation_tests {
             off(&mut expected);
             let mut set = crate::features::FeatureSet::all();
             set.remove(feature);
-            assert_eq!(PictureOffers::of(&crate::profile::UiProfile { features: Some(set), ..Default::default() }), expected, "without {feature:?}");
+            // The Properties panel is content editing's, as Create Link… is.
+            let without = PictureOffers { properties: feature != Feature::EditContent, ..expected };
+            assert_eq!(PictureOffers::of(&crate::profile::UiProfile { features: Some(set), ..Default::default() }), without, "without {feature:?}");
             let hidden = crate::profile::UiProfile { hidden: [command.to_string()].into_iter().collect(), ..Default::default() };
             assert_eq!(PictureOffers::of(&hidden), expected, "{command} hidden");
         }
+        // Properties… opens the Properties panel, and goes with it.
+        let hidden = crate::profile::UiProfile { hidden: ["panel:properties".to_string()].into_iter().collect(), ..Default::default() };
+        assert_eq!(PictureOffers::of(&hidden), PictureOffers { properties: false, ..all });
         // Comments only keeps copying, which isn't an edit, and the comment rows; view only keeps copying alone.
         let comments = crate::profile::UiProfile { comments_only: true, ..Default::default() };
-        assert_eq!(PictureOffers::of(&comments), PictureOffers { redact: false, link: false, recognize: false, ..all });
+        assert_eq!(PictureOffers::of(&comments), PictureOffers { redact: false, link: false, recognize: false, properties: false, ..all });
         let view_only = crate::profile::UiProfile { read_only: true, ..Default::default() };
         assert_eq!(PictureOffers::of(&view_only), PictureOffers { copy: true, ..PictureOffers::default() });
         let mut set = crate::features::FeatureSet::all();

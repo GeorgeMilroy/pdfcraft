@@ -96,7 +96,7 @@ fn preferences_show_the_sections_of_the_features_kept() {
     let mut h = harness(UiProfile::default());
     h.state_mut().open_preferences();
     h.run_steps(4);
-    for label in ["Enable Acrobat JavaScript", "Flatten Fill & Sign when saving", "Name on new comments"] {
+    for label in ["Use JavaScript", "Flatten Fill & Sign when saving", "Name on new comments"] {
         assert!(shows(&h, label), "{label} shows by default");
     }
     let modes = ["Read", "Edit", "Convert", "E-Sign"];
@@ -105,7 +105,7 @@ fn preferences_show_the_sections_of_the_features_kept() {
     let mut h = harness(only(&[Feature::Preferences, Feature::Comments]));
     h.state_mut().open_preferences();
     h.run_steps(4);
-    for label in ["Enable Acrobat JavaScript", "Flatten Fill & Sign when saving", "Hide hover previews for highlights without comment text"] {
+    for label in ["Use JavaScript", "Flatten Fill & Sign when saving", "Hide hover previews for highlights without comment text"] {
         assert!(!shows(&h, label), "{label} shows without its feature");
     }
     assert!(shows(&h, "Name on new comments"), "comments keep their author");
@@ -410,10 +410,10 @@ fn open_preferences_keep_the_javascript_hold() {
     let mut h = harness(UiProfile::default());
     h.state_mut().open_preferences();
     h.run_steps(4);
-    assert!(h.state().session.javascript() && shows(&h, "Enable Acrobat JavaScript"));
+    assert!(h.state().session.javascript() && shows(&h, "Use JavaScript"));
     h.state_mut().set_profile(without_javascript());
     h.run_steps(4);
-    assert!(open(&h) && !shows(&h, "Enable Acrobat JavaScript"), "Preferences stays open, without its JavaScript page");
+    assert!(open(&h) && !shows(&h, "Use JavaScript"), "Preferences stays open, without its JavaScript page");
     assert!(!h.state().session.javascript(), "the open window doesn't turn documents' scripts back on");
     h.state_mut().set_profile(UiProfile::default());
     h.run_steps(4);
@@ -425,7 +425,7 @@ fn open_preferences_keep_the_javascript_hold() {
     assert!(open(&h) && !h.state().session.javascript(), "scripts are held off");
     h.state_mut().set_profile(UiProfile::default());
     h.run_steps(4);
-    assert!(shows(&h, "Enable Acrobat JavaScript"), "the JavaScript page comes back");
+    assert!(shows(&h, "Use JavaScript"), "the JavaScript page comes back");
     assert!(h.state().session.javascript(), "the window doesn't write the held-off value over the preference");
 }
 

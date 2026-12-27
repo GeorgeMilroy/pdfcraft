@@ -1052,6 +1052,8 @@ fn follow_link_action(app: &mut PdfCraftApp, ctx: &egui::Context, index: usize, 
         {
             app.notify(tl!("Not allowed"));
         }
+        // An attached file opens as an attachment's Open in a new tab does: not without the tab strip either.
+        LinkTarget::EmbeddedGoTo { .. } if !crate::comments::attachment_offers(&app.profile).1 => app.notify(tl!("Not allowed")),
         // The first other PDF a click names, local or attached, is the one opened.
         LinkTarget::RemoteGoTo { file, destination, .. } => {
             if link_open.is_none() {

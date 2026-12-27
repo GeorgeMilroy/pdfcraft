@@ -32,13 +32,15 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
     let modal = app.modal_open() || app.palette_open;
     let Some(doc) = app.session.get(id) else { return result };
     let offers = |id: &str| super::offers(&app.profile, id);
-    let (extract, split, replace, cut, copy, paste, delete) = (
+    let (extract, split, replace, cut, copy, paste, duplicate_before, duplicate_after, delete) = (
         offers("page.extract"),
         offers("page.split"),
         offers("page.replace"),
         offers("page.cut"),
         offers("page.copy"),
         offers("page.paste"),
+        offers("page.duplicate_before"),
+        offers("page.duplicate"),
         offers("page.delete"),
     );
     let editable = doc.allows_assembly() && doc.read_only_reason.is_none() && !modal && app.profile.allows_feature(crate::features::Feature::Pages);
@@ -113,7 +115,11 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
                     delete_pages(view, count, doc.edit_generation());
                 }
             }
-            ThumbnailEvent::ContextMenu(request) if extract || split || replace || cut || copy || paste || delete => target = Some(request.key),
+            ThumbnailEvent::ContextMenu(request)
+                if extract || split || replace || cut || copy || paste || duplicate_before || duplicate_after || delete =>
+            {
+                target = Some(request.key);
+            }
             ThumbnailEvent::FilesDropped { insert, files, .. } => {
                 view.panel_gap = Some(insert);
                 view.dropped_files = Some((insert, files));
@@ -145,10 +151,10 @@ pub(super) fn body(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
             if paste && MenuItem::new(tl!("Paste after")).enabled(editable).show(ui).ran {
                 view.pending_action = Some(crate::canvas::ViewAction::PastePages);
             }
-            if MenuItem::new(literal(tl!("Duplicate & insert before"))).enabled(editable).show(ui).ran {
+            if duplicate_before && MenuItem::new(literal(tl!("Duplicate & insert before"))).enabled(editable).show(ui).ran {
                 result.command = Some("page.duplicate_before");
             }
-            if MenuItem::new(literal(tl!("Duplicate & insert after"))).enabled(editable).show(ui).ran {
+            if duplicate_after && MenuItem::new(literal(tl!("Duplicate & insert after"))).enabled(editable).show(ui).ran {
                 result.command = Some("page.duplicate");
             }
             // Never every page: a document keeps at least one.

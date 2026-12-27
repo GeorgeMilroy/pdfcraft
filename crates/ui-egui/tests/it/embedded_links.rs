@@ -151,3 +151,15 @@ fn embedded_go_to_links_that_cannot_be_followed_open_nothing() {
         assert_eq!(toast(&h).as_deref(), Some(says));
     }
 }
+
+/// free-pdf-sdk: the attached file opens in a tab, so not where the profile hides the tab strip; the document stays.
+#[test]
+fn an_embedded_go_to_link_opens_nothing_without_the_tab_strip() {
+    let mut h = harness();
+    let hidden = [pdfcraft_ui_egui::profile::parts::TABS.to_owned()].into_iter().collect();
+    h.state_mut().set_profile(pdfcraft_ui_egui::profile::UiProfile { hidden, ..Default::default() });
+    h.run_steps(4);
+    click(&mut h, TO_PAGE_3);
+    assert_eq!(h.state().views.len(), 1, "no tab nothing shows");
+    assert_eq!(toast(&h).as_deref(), Some("Not allowed"));
+}

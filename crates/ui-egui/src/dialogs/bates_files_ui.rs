@@ -183,6 +183,8 @@ impl PdfCraftApp {
         }
         if request.to_folder {
             let pick = PickRequest::folder("edit.bates_files").title(tl!("Choose a folder for the numbered copies"));
+            // free-pdf-sdk: the copies are written only while the profile still offers numbering files.
+            self.next_pick_for("edit.bates_files");
             self.pick_file(pick, None, move |app, _, picked| {
                 if let Some(dir) = picked.first_path() {
                     app.number_files(&request, Some(&dir));

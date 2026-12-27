@@ -1264,3 +1264,23 @@ fn clicking_a_read_only_signature_field_does_not_start_signing() {
     assert!(h.state().sign_draft.is_none(), "signing does not start");
     h.get_by_label("Approver is read-only");
 }
+
+/// free-pdf-sdk: a closed row opens with the keyboard, as pdfcraft ships; one the profile leaves nothing under (an
+/// unsigned field where signing is refused) opens nothing.
+#[test]
+fn a_closed_signature_row_opens_with_the_keyboard() {
+    use pdfcraft_ui_egui::profile::UiProfile;
+    let refusing = UiProfile { hidden: ["sign.digital".to_owned()].into_iter().collect(), ..UiProfile::default() };
+    for (profile, opens) in [(UiProfile::default(), true), (refusing, false)] {
+        let mut h = unsigned_entry(WITH_FIELD);
+        // Closed again, the row keeps the keyboard.
+        h.get_by_label("Unsigned signature field: Approver").click();
+        h.run_steps(3);
+        h.state_mut().set_profile(profile);
+        h.run_steps(2);
+        assert_eq!(h.query_all_by_label("Sign this field…").count(), 0, "closed");
+        h.key_press(egui::Key::ArrowRight);
+        h.run_steps(3);
+        assert_eq!(h.query_all_by_label("Sign this field…").next().is_some(), opens, "signing allowed: {opens}");
+    }
+}

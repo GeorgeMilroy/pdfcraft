@@ -820,7 +820,7 @@ mod tests {
             h.run_steps(3);
             assert_eq!(files.open(), 1, "Optimize PDF asks where its copy goes");
             h.state_mut().set_profile(hiding(hidden));
-            assert!(files.answer(Picked::Paths(vec![PathBuf::from("notes (optimized).pdf")])).is_some());
+            assert!(files.answer(Picked::Saved { path: PathBuf::from("notes (optimized).pdf"), file_type: None }).is_some());
             h.run_steps(3);
             assert_eq!(files.written().len(), usize::from(written), "with {hidden} hidden");
             if !written {
@@ -862,7 +862,7 @@ mod tests {
         let mut h = reducing_in_a_browser(files.clone(), jobs.clone(), source.clone());
         let ctx_h = h.ctx.clone();
         h.state_mut().reduce_file_size(&ctx_h);
-        h.run_steps(2);
+        confirm_reduction(&mut h);
         jobs.run_all();
         h.run_steps(3);
         assert_eq!(files.requests().len(), 1);
@@ -870,6 +870,24 @@ mod tests {
         let copy = files.file(Path::new("notes (reduced).pdf")).expect("the copy is handed over");
         assert!(copy.len() < source.len(), "{} bytes from {}", copy.len(), source.len());
         assert!(reopened_text(copy).contains("Minutes of the harbour board"));
+    }
+
+    /// free-pdf-sdk: Reduce file size's quality question closes with its command, and asks again once it is allowed.
+    #[test]
+    fn the_quality_question_closes_once_the_profile_refuses_reduce_file_size() {
+        let mut h = reducing(Arc::new(ScriptedFiles::held()), Arc::new(ManualJobs::new()), text_pdf("Minutes of the harbour board"));
+        let asks = |h: &Harness<'_, PdfCraftApp>| h.query_by_role_and_label(egui::accesskit::Role::Button, "Reduce").is_some();
+        let ctx_h = h.ctx.clone();
+        h.state_mut().reduce_file_size(&ctx_h);
+        h.run_steps(2);
+        assert!(asks(&h), "the question shows");
+        h.state_mut().set_profile(hiding("optimize.reduce"));
+        h.run_steps(3);
+        assert!(!asks(&h), "it is put away with its command");
+        h.state_mut().set_profile(crate::profile::UiProfile::default());
+        h.state_mut().reduce_file_size(&ctx_h);
+        h.run_steps(2);
+        assert!(asks(&h), "and asks again once the command is back");
     }
 
     /// free-pdf-sdk: in a browser, Optimize PDF asks where to save once its copy is made, and the copy goes out under

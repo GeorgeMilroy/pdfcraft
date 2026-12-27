@@ -316,7 +316,8 @@ pub(crate) fn panel(ui: &mut egui::Ui, sigs: &[SignatureInfo], open: &mut OpenSe
         let fields: Vec<String> = ordered.iter().map(|(s, _)| s.field.clone()).collect();
         let mut entries = Vec::new();
         for (s, lines) in &ordered {
-            entries.push((SigRow::Head(s.field.clone()), 0, !lines.is_empty()));
+            // free-pdf-sdk: a closed row has no lines built yet, so whether it opens comes from what `children` gives it.
+            entries.push((SigRow::Head(s.field.clone()), 0, s.signed || offers.sign));
             if open.is_open(&s.field) {
                 entries.extend((0..lines.len()).map(|i| (SigRow::Line(s.field.clone(), i), 1, false)));
             }

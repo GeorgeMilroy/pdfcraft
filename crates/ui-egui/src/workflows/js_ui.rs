@@ -334,7 +334,11 @@ impl PdfCraftApp {
                 } else {
                     crate::i18n::fmt(tl!("{notice} — Document: {name}"), &[("notice", &text), ("name", &failure.document)])
                 };
-                let notice = PostedNotice::new(text).tone(Tone::Bad).action(tl!("JavaScript Console"));
+                let mut notice = PostedNotice::new(text).tone(Tone::Bad);
+                // free-pdf-sdk: the button opens the console, so it shows while the profile offers the console.
+                if self.shows_command("tools.js_console") {
+                    notice = notice.action(tl!("JavaScript Console"));
+                }
                 let Some(id) = self.notices.post(ctx, &notice, &[]) else { return false };
                 self.script_shown = Some(ScriptShown::Failure(id));
                 self.script_failure_shown = Some(failure);
@@ -381,7 +385,7 @@ impl PdfCraftApp {
         if let (ScriptShown::Failure(_), NoticeEnd::Dropped(_), Some(failure)) = (shown, end, failure) {
             self.script_failure.get_or_insert(failure);
         }
-        if matches!((shown, end), (ScriptShown::Failure(_), NoticeEnd::Action(_))) {
+        if matches!((shown, end), (ScriptShown::Failure(_), NoticeEnd::Action(_))) && self.shows_command("tools.js_console") {
             crate::workflows::js_dialogs::open_console(self);
         }
         if let ScriptShown::Count(_, n) = shown
@@ -802,6 +806,25 @@ mod doc_error_notice_tests {
         assert!(app.js_console.log.iter().any(|l| l.contains("tick is not defined")), "{:?}", app.js_console.log);
         app.handle_js(&ctx, id, failing());
         assert!(app.script_failure.is_some() || app.script_shown.is_some(), "a click's failure is said");
+    }
+
+    /// free-pdf-sdk: a failure notice offers the console only while the profile does, and its button opens none after.
+    #[test]
+    fn a_failure_notice_offers_no_console_the_profile_refuses() {
+        let ctx = egui::Context::default();
+        for refused in [false, true] {
+            let (mut app, id) = app(&ctx);
+            let hidden = || crate::profile::UiProfile { hidden: ["tools.js_console".to_owned()].into_iter().collect(), ..Default::default() };
+            if refused {
+                app.set_profile(hidden());
+            }
+            app.handle_js(&ctx, id, JsOutput { errors: vec!["ReferenceError: go is not defined".into()], ..Default::default() });
+            app.script_tick(&ctx);
+            let Some(ScriptShown::Failure(notice)) = app.script_shown else { panic!("the failure is said") };
+            // The button pressed; hidden meanwhile when it wasn't at first.
+            app.script_notice_ended(&ctx, &NoticeEnd::Action(notice));
+            assert_eq!(app.js_dialog == Some(crate::JsDialog::Console), !refused, "refused: {refused}");
+        }
     }
 
     /// #10302: a script failing in a document with no form (a link's script in a plain PDF) is said to be the

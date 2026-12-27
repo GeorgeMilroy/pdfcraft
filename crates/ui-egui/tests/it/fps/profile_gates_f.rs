@@ -149,6 +149,11 @@ fn comments_only_takes_the_new_comment_edits() {
     let index = app.session.get(id).unwrap().info.annotations[0].index;
     assert!(app.apply_edit(&ctx(), Edit::SetAnnotationPopup { page: 0, index, rect: None, open: Some(true) }), "so is opening a pop-up");
     assert!(app.apply_edit(&ctx(), Edit::PartOpacity { page: 0, index, fill: Some(0.5), text: None }), "and a part's opacity");
+    let range = Edit::SetMarkupRange { page: 0, index, quads: Vec::new() };
+    let group = Edit::MeasurementGroup(pdfcraft_engine::measure::groups::GroupEdit::Add { name: "Plan".into() });
+    for edit in [range, group] {
+        assert!(pdfcraft_ui_egui::profile::is_comment_edit(&edit), "{edit:?} changes comments only");
+    }
 }
 
 #[test]

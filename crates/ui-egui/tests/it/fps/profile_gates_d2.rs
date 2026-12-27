@@ -261,10 +261,17 @@ fn the_pages_panel_menu_leaves_out_what_the_profile_refuses() {
         h.state_mut().choose_right_panel(Some(RightPanel::Pages));
         h.run_steps(3);
         right_click(&mut h, "Page 1");
-        for item in ["Delete pages", "Cut", "Paste after", "Extract pages", "Replace pages…"] {
+        let duplicates = ["Duplicate & insert before", "Duplicate & insert after"];
+        for item in ["Delete pages", "Cut", "Paste after", "Extract pages", "Replace pages…"].into_iter().chain(duplicates) {
             assert_eq!(menu_shows(&h, item), shown, "{item}");
         }
     }
+    // Each Duplicate row is its own command's.
+    let mut h = harness(hiding(&["page.duplicate"]));
+    h.state_mut().choose_right_panel(Some(RightPanel::Pages));
+    h.run_steps(3);
+    right_click(&mut h, "Page 1");
+    assert!(menu_shows(&h, "Duplicate & insert before") && !menu_shows(&h, "Duplicate & insert after"));
 }
 
 #[test]

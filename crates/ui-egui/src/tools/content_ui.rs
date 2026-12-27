@@ -1318,6 +1318,10 @@ impl crate::PdfCraftApp {
 
     /// Edit text & images ▸ Save Image As.
     pub(crate) fn save_page_image(&mut self, page: usize, index: usize) {
+        // free-pdf-sdk: whoever asks (the picture's menu, the Properties panel), and on the web too.
+        if !self.offers_or_refuses("edit.copy") {
+            return;
+        }
         let Some((_, id)) = self.active_ids() else { return };
         if !self.may_copy(id) {
             return;
@@ -1896,6 +1900,23 @@ mod tests {
         let before = locked.last_copied_image.clone();
         assert!(!locked.cut_page_image(&egui::Context::default(), 0, 0));
         assert_eq!(locked.last_copied_image, before);
+    }
+
+    /// free-pdf-sdk: Save Image As… writes nothing where the profile refuses copying, whoever asks.
+    #[test]
+    fn saving_a_picture_needs_the_copy_command() {
+        let mut app = crate::PdfCraftApp::for_unit_tests();
+        app.create_blank();
+        let png = crate::create_ui::png_from_rgba(1, 1, &[255, 0, 0, 255]).unwrap();
+        app.add_image(&egui::Context::default(), "test.png".into(), png);
+        app.set_profile(crate::profile::UiProfile {
+            features: Some([crate::features::Feature::EditContent].into_iter().collect()),
+            ..Default::default()
+        });
+        app.last_notice = None;
+        app.save_page_image(0, 0);
+        assert_eq!(app.last_notice.as_deref(), Some("Not allowed"));
+        assert!(!app.picks_pending(), "no picker is asked for");
     }
 
     #[test]

@@ -244,3 +244,19 @@ fn a_typed_value_commits_when_the_selection_moves_to_another_picture_as_the_fiel
     assert!((after[0].rect[0] - 120.0).abs() < 0.01, "the first picture got the typed value: {:?}", after[0].rect);
     assert_eq!(after[1].rect, before[1].rect, "the second picture was not moved");
 }
+
+/// free-pdf-sdk: the panel's file buttons go with the profile: Save image as… with copying, Replace image with Edit
+/// text & images.
+#[test]
+fn the_panels_file_buttons_follow_the_profile() {
+    use pdfcraft_ui_egui::profile::UiProfile;
+    let hiding = |id: &str| UiProfile { hidden: [id.to_owned()].into_iter().collect(), ..UiProfile::default() };
+    for (profile, replace, save) in [(UiProfile::default(), true, true), (hiding("edit.copy"), true, false)] {
+        let mut h = with_selected_picture();
+        h.state_mut().set_profile(profile);
+        h.run_steps(3);
+        let _ = h.get_by_role_and_label(Role::SpinButton, "Width");
+        assert_eq!(h.query_by_label("Replace image").is_some(), replace);
+        assert_eq!(h.query_by_label("Save image as…").is_some(), save);
+    }
+}
